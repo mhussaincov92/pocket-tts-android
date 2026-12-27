@@ -98,11 +98,11 @@ class VoiceFeatureUiRegressionTest {
 
         compose.onNodeWithTag("system-lsd-override").performClick()
         compose.waitForIdle()
-        compose.onNodeWithTag("system-lsd-steps").performTextReplacement("256")
+        compose.onNodeWithTag("system-lsd-steps").performTextReplacement("2147483647")
         compose.waitForIdle()
 
         assertTrue(app.prefs.systemLsdStepsEnabled)
-        assertEquals(256, app.prefs.systemLsdSteps)
+        assertEquals(Int.MAX_VALUE, app.prefs.systemLsdSteps)
     }
 
     @Test
