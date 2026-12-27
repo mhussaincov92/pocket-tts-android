@@ -256,10 +256,29 @@ class VoiceFeatureRegressionTest {
 
         prefs.systemLsdStepsEnabled = true
         prefs.systemDeterministic = false
+        prefs.systemEosThresholdEnabled = true
+        prefs.systemEosThreshold = -5.5f
+        prefs.systemFramesAfterEosEnabled = true
+        prefs.systemFramesAfterEos = 4
+        prefs.systemMinFramesBeforeEosEnabled = true
+        prefs.systemMinFramesBeforeEos = 9
+        prefs.systemNoiseClampEnabled = true
+        prefs.systemNoiseClamp = 2.25f
+        prefs.systemMaxTokensPerChunkEnabled = true
+        prefs.systemMaxTokensPerChunk = 32
+        prefs.systemFirstChunkFrames = 3
+        prefs.systemMaxChunkFrames = 24
         val overridden = systemSynthesisParams(prefs, "same text", 1.25f)
 
         assertEquals(Long.MAX_VALUE, overridden.lsdSteps)
         assertNull(overridden.seed)
+        assertEquals(-5.5f, overridden.eosThreshold!!, 0f)
+        assertEquals(4, overridden.framesAfterEos)
+        assertEquals(9, overridden.minFramesBeforeEos)
+        assertEquals(2.25f, overridden.noiseClamp!!, 0f)
+        assertEquals(32, overridden.maxTokensPerChunk)
+        assertEquals(3, overridden.firstChunkFrames)
+        assertEquals(24, overridden.maxChunkFrames)
     }
 
     @Test
@@ -272,9 +291,28 @@ class VoiceFeatureRegressionTest {
         val maximumOverride = viewModel.params(
             SpeakUi(lsdSteps = Long.MAX_VALUE, customLsdSteps = true),
         )
+        val fullyConfigured = viewModel.params(
+            SpeakUi(
+                eosThresholdEnabled = true,
+                eosThreshold = -6.0f,
+                minFramesBeforeEos = 10,
+                noiseClampEnabled = true,
+                noiseClamp = 1.5f,
+                maxTokensPerChunkEnabled = true,
+                maxTokensPerChunk = 24,
+                firstChunkFrames = 3,
+                maxChunkFrames = 20,
+            ),
+        )
 
         assertNull(modelDefault.lsdSteps)
         assertEquals(Long.MAX_VALUE, maximumOverride.lsdSteps)
+        assertEquals(-6.0f, fullyConfigured.eosThreshold!!, 0f)
+        assertEquals(10, fullyConfigured.minFramesBeforeEos)
+        assertEquals(1.5f, fullyConfigured.noiseClamp!!, 0f)
+        assertEquals(24, fullyConfigured.maxTokensPerChunk)
+        assertEquals(3, fullyConfigured.firstChunkFrames)
+        assertEquals(20, fullyConfigured.maxChunkFrames)
     }
 
     @Test
