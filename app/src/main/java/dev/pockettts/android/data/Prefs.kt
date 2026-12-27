@@ -44,6 +44,20 @@ class Prefs(context: Context) {
         get() = sp.getFloat("sys_temp", 0.3f)
         set(v) { sp.edit { putFloat("sys_temp", v) }; bump() }
 
+    /** Whether the user explicitly overrides the selected model's LSD sampler default. */
+    var systemLsdStepsEnabled: Boolean
+        get() = sp.getBoolean("sys_lsd_enabled", false)
+        set(v) { sp.edit { putBoolean("sys_lsd_enabled", v) }; bump() }
+
+    /** Positive sampler-step count. No app-imposed ceiling; limited by the Int representation. */
+    var systemLsdSteps: Int
+        get() = sp.getInt("sys_lsd_steps", 1)
+        set(v) {
+            require(v > 0) { "LSD steps must be a positive integer" }
+            sp.edit { putInt("sys_lsd_steps", v) }
+            bump()
+        }
+
     /** Fixed seed makes the system voice say the same text the same way every time. */
     var systemDeterministic: Boolean
         get() = sp.getBoolean("sys_det", true)
