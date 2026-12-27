@@ -306,19 +306,35 @@ private fun ReviewPane(app: PocketApp, lab: VoiceLab, draft: VoiceDraft, consent
 
     SectionCard {
         Text("New voice ready", style = MaterialTheme.typography.titleMedium)
-        Text(
-            "Model %s: %d embedding frames from %.1f seconds actually sent to the encoder. The source recording is %.1f seconds and the prepared reference is %.1f seconds. Conditioning limit: %d frames. %s"
-                .format(
-                    draft.conditioningInfo.bundle,
-                    draft.conditioningInfo.embeddingFrames,
-                    draft.conditioningInfo.inputDurationSeconds,
-                    draft.originalRecording.durationSec,
-                    draft.reference.durationSec,
-                    draft.conditioningInfo.conditioningLimitFrames,
-                    draft.note,
-                ),
-            style = MaterialTheme.typography.bodySmall,
-        )
+        if (draft.origin == VoiceOrigin.BLEND) {
+            Text(
+                "Blended speaker representation for model %s: %d frames at %.2f frames per second. The generated source clip is %.1f seconds and the prepared reference is %.1f seconds. Conditioning limit: %d frames. %s"
+                    .format(
+                        draft.conditioningInfo.bundle,
+                        draft.conditioningInfo.embeddingFrames,
+                        draft.conditioningInfo.frameRate,
+                        draft.originalRecording.durationSec,
+                        draft.reference.durationSec,
+                        draft.conditioningInfo.conditioningLimitFrames,
+                        draft.note,
+                    ),
+                style = MaterialTheme.typography.bodySmall,
+            )
+        } else {
+            Text(
+                "Model %s: %d embedding frames from %.1f seconds actually sent to the encoder. The source recording is %.1f seconds and the prepared reference is %.1f seconds. Conditioning limit: %d frames. %s"
+                    .format(
+                        draft.conditioningInfo.bundle,
+                        draft.conditioningInfo.embeddingFrames,
+                        draft.conditioningInfo.inputDurationSeconds,
+                        draft.originalRecording.durationSec,
+                        draft.reference.durationSec,
+                        draft.conditioningInfo.conditioningLimitFrames,
+                        draft.note,
+                    ),
+                style = MaterialTheme.typography.bodySmall,
+            )
+        }
         Text(
             "The original recording is kept unchanged after Android decodes it. The prepared reference is the cleaned copy used by the voice model. The encoder may use less than the full prepared reference when its conditioning limit is lower.",
             style = MaterialTheme.typography.bodySmall,
