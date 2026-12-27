@@ -12,7 +12,7 @@ class SynthesisParamsTest {
 
     @Test
     fun largestPositiveIntegerIsAcceptedAsCustomSamplerSteps() {
-        assertEquals(Int.MAX_VALUE, SynthesisParams(lsdSteps = Int.MAX_VALUE).lsdSteps)
+        assertEquals(Long.MAX_VALUE, SynthesisParams(lsdSteps = Long.MAX_VALUE).lsdSteps)
     }
 
     @Test(expected = IllegalArgumentException::class)
@@ -48,9 +48,9 @@ class SynthesisParamsTest {
     @Test
     fun bundleAcceptsMaximumPositiveIntegerAsItsDefault() {
         val config = BundleConfig.parse(
-            """{"bundle_name":"fixture","lsd_steps":2147483647}""",
+            """{"bundle_name":"fixture","lsd_steps":9223372036854775807}""",
         )
-        assertEquals(Int.MAX_VALUE, config.lsdSteps)
+        assertEquals(Long.MAX_VALUE, config.lsdSteps)
     }
 
     @Test(expected = IllegalArgumentException::class)
