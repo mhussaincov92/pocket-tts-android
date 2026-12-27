@@ -171,7 +171,7 @@ fun SpeakScreen(app: PocketApp, openModels: () -> Unit) {
                 OutlinedTextField(
                     value = lsdText,
                     onValueChange = { raw ->
-                        if (raw.all { it.isDigit() }) {
+                        if (raw.all { it in '0'..'9' }) {
                             lsdText = raw
                             raw.toIntOrNull()?.takeIf { it > 0 }?.let { value ->
                                 vm.update { it.copy(lsdSteps = value) }
@@ -200,7 +200,11 @@ fun SpeakScreen(app: PocketApp, openModels: () -> Unit) {
                 TextButton(onClick = { vm.update { it.copy(seed = (0L..99999L).random()) } }, enabled = ui.fixedSeed) { Text("Reroll") }
                 Switch(checked = ui.fixedSeed, onCheckedChange = { c -> vm.update { it.copy(fixedSeed = c) } })
             }
-            TextButton(onClick = { vm.update { SpeakUi(text = it.text) } }) { Text("Reset to defaults") }
+            TextButton(onClick = {
+                vm.update { SpeakUi(text = it.text) }
+                temperatureText = "0.3"
+                lsdText = "1"
+            }) { Text("Reset to defaults") }
         }
         SectionTitle("More samples")
         SAMPLES.drop(3).forEach { s -> TextButton(onClick = { vm.update { it.copy(text = s) } }) { Text(s, maxLines = 2) } }
