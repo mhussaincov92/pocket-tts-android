@@ -45,6 +45,41 @@ class SynthesisParamsTest {
         SynthesisParams(noiseClamp = -0.1f)
     }
 
+    @Test(expected = IllegalArgumentException::class)
+    fun infiniteEndOfSpeechThresholdIsRejected() {
+        SynthesisParams(eosThreshold = Float.POSITIVE_INFINITY)
+    }
+
+    @Test(expected = IllegalArgumentException::class)
+    fun negativeFramesAfterEndOfSpeechAreRejected() {
+        SynthesisParams(framesAfterEos = -1)
+    }
+
+    @Test(expected = IllegalArgumentException::class)
+    fun negativeMinimumFramesBeforeEndOfSpeechAreRejected() {
+        SynthesisParams(minFramesBeforeEos = -1)
+    }
+
+    @Test(expected = IllegalArgumentException::class)
+    fun zeroTextChunkLimitIsRejected() {
+        SynthesisParams(maxTokensPerChunk = 0)
+    }
+
+    @Test(expected = IllegalArgumentException::class)
+    fun zeroFirstPacketFramesAreRejected() {
+        SynthesisParams(firstChunkFrames = 0)
+    }
+
+    @Test(expected = IllegalArgumentException::class)
+    fun zeroDecoderBatchFramesAreRejected() {
+        SynthesisParams(maxChunkFrames = 0)
+    }
+
+    @Test(expected = IllegalArgumentException::class)
+    fun invalidPlaybackRateIsRejected() {
+        SynthesisParams(playbackRate = Float.NaN)
+    }
+
     @Test
     fun bundleAcceptsMaximumPositiveIntegerAsItsDefault() {
         val config = BundleConfig.parse(
