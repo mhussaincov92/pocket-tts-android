@@ -138,7 +138,7 @@ class VoiceStore(private val context: Context) {
         val cache = builtinClipEmbedding(bundle, key)
         val metadataFile = builtinClipEmbeddingMetadata(bundle, key)
         val clip = builtinClip(bundle, key) ?: error("Voice $key is not downloaded for $bundle")
-        val sourceFingerprint = sha256(clip)
+        val sourceFingerprint = "${sha256(clip)}:reference-recipe=${ReferenceAudioProcessor.RECIPE_VERSION}"
         val encoderId = encoderFingerprint(bundle, engine)
         if (useCache && cache.isFile && metadataFile.isFile) {
             val metadata = runCatching {
