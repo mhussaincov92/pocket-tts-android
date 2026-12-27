@@ -15,6 +15,7 @@ import java.io.File
 import java.io.InputStream
 import java.io.OutputStream
 import java.io.FileOutputStream
+import java.security.MessageDigest
 import java.util.UUID
 import java.util.zip.ZipEntry
 import java.util.zip.ZipInputStream
@@ -56,6 +57,18 @@ class VoiceStore(private val context: Context) {
         val note: String = "",
         val createdAt: Long = System.currentTimeMillis(),
         val consent: Boolean = false,
+        val processingOptions: ReferenceAudioOptions? = null,
+    )
+
+    @Serializable
+    data class EmbeddingCacheMetadata(
+        val bundle: String,
+        val sourceFingerprint: String,
+        val encoderFingerprint: String,
+        val inputDurationSeconds: Double,
+        val embeddingFrames: Int,
+        val frameRate: Double,
+        val updatedAt: Long = System.currentTimeMillis(),
     )
 
     private fun changed() { _revision.value++ }
@@ -264,6 +277,54 @@ class VoiceStore(private val context: Context) {
         originalRecordingFile(id).takeIf { it.isFile }?.let { Wav.read(it) }
 
     private fun embeddingFile(id: String, bundle: String) = File(customDir(id), "emb_$bundle.safetensors")
+    private fun embeddingMetadataFile(id: String, bundle: String) = File(customDir(id), "emb_$bundle.json")
+
+    private fun sha256(file: File): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+        file.inputStream().buffered().use { input ->
+            val buffer = ByteArray(64 * 1024)
+            while (true) {
+                val count = input.read(buffer)
+                if (count < 0) break
+                digest.update(buffer, 0, count)
+            }
+        }
+        return digest.digest().joinToString("") { "%02x".format(it) }
+    }
+
+    private fun encoderFingerprint(bundle: String, engine: PocketTtsEngine): String {
+        val config = File(engine.bundleDir, "bundle.json")
+        val encoder = listOf("mimi_encoder.onnx", "mimi_encoder_int8.onnx", "mimi_encoder_int4.onnx")
+            .map { File(engine.bundleDir, it) }.firstOrNull { it.isFile }
+            ?: error("The selected model does not contain a voice encoder.")
+        return "$"+"{bundle}:"+sha256(config)+":"+encoder.name+":"+encoder.length()+":"+encoder.lastModified()+":"+engine.options.maxVoiceFrames
+    }
+
+    fun embeddingInfo(id: String, bundle: String): EmbeddingCacheMetadata? = runCatching {
+        json.decodeFromString(EmbeddingCacheMetadata.serializer(), embeddingMetadataFile(id, bundle).readText())
+    }.getOrNull()
+
+    fun cachedEmbeddingBundles(id: String): List<String> =
+        customDir(id).listFiles().orEmpty()
+            .filter { it.name.startsWith("emb_") && it.name.endsWith(".safetensors") }
+            .map { it.name.removePrefix("emb_").removeSuffix(".safetensors") }
+            .filter { Catalog.bundle(it) != null }
+            .sorted()
+
+    /** Disables persistent reuse by deleting only derived tensors, never source audio. */
+    fun clearEmbeddingCache(bundle: String) {
+        customRoot.listFiles().orEmpty().forEach { directory ->
+            File(directory, "emb_$"+"{bundle}.safetensors").delete()
+        }
+    }
+
+    private fun invalidateEmbeddingCaches(id: String) {
+        customDir(id).listFiles().orEmpty().forEach { file ->
+            if (file.name.startsWith("emb_") &&
+                (file.name.endsWith(".safetensors") || file.name.endsWith(".json"))
+            ) file.delete()
+        }
+    }
 
     fun customMetas(): List<CustomMeta> =
         (customRoot.listFiles() ?: emptyArray()).mapNotNull { d ->
@@ -283,6 +344,7 @@ class VoiceStore(private val context: Context) {
         name: String, origin: VoiceOrigin, note: String, reference: Audio, consent: Boolean,
         bundle: String? = null, embedding: VoicePrompt.Embedding? = null,
         originalRecording: Audio? = null,
+        processingOptions: ReferenceAudioOptions? = null,
     ): String {
         originalRecording?.let {
             require(it.durationSec in 0.5..20.5) { "The original recording must be between 0.5 and 20.5 seconds." }
@@ -296,7 +358,10 @@ class VoiceStore(private val context: Context) {
             File(dir, "meta.json").writeText(
                 json.encodeToString(
                     CustomMeta.serializer(),
-                    CustomMeta(id, name.trim().ifEmpty { "Voice $id" }, origin, note, consent = consent),
+                    CustomMeta(
+                        id, name.trim().ifEmpty { "Voice $id" }, origin, note,
+                        consent = consent, processingOptions = processingOptions,
+                    ),
                 ),
             )
         } catch (t: Throwable) {
@@ -317,21 +382,105 @@ class VoiceStore(private val context: Context) {
 
     fun referenceAudio(id: String): Audio = Wav.read(referenceFile(id))
 
-    /** The speaker embedding of a custom voice for one model (computed once, then cached). */
-    fun customEmbedding(id: String, bundle: String, engine: PocketTtsEngine): VoicePrompt.Embedding {
+    /**
+     * Reuses an embedding only when both the processed reference and encoder identity match.
+     * Legacy backups without this metadata are safely re-encoded once.
+     */
+    fun customEmbedding(
+        id: String,
+        bundle: String,
+        engine: PocketTtsEngine,
+        useCache: Boolean = true,
+        forceRebuild: Boolean = false,
+    ): VoicePrompt.Embedding {
         val f = embeddingFile(id, bundle)
-        if (f.exists()) {
+        val metadataFile = embeddingMetadataFile(id, bundle)
+        val reference = referenceFile(id)
+        require(reference.isFile) { "The saved voice has no processed reference recording." }
+        val sourceFingerprint = sha256(reference)
+        val encoderId = encoderFingerprint(bundle, engine)
+
+        if (useCache && !forceRebuild && f.isFile && metadataFile.isFile) {
+            val metadata = runCatching {
+                json.decodeFromString(EmbeddingCacheMetadata.serializer(), metadataFile.readText())
+            }.getOrNull()
             val cached = runCatching { VoicePrompt.Embedding.load(f) }.getOrNull()
-            if (cached != null && cached.dim == engine.config.conditioningDim) return cached
-            // A backup may contain a cache made for an older or different model export.
-            // The WAV is the source of truth, so rebuild the cache for this installed model.
-            f.delete()
+            if (metadata != null && cached != null &&
+                metadata.bundle == bundle &&
+                metadata.sourceFingerprint == sourceFingerprint &&
+                metadata.encoderFingerprint == encoderId &&
+                metadata.embeddingFrames == cached.frames &&
+                cached.dim == engine.config.conditioningDim
+            ) return cached
         }
-        val emb = engine.encodeVoice(referenceAudio(id))
-        require(emb.dim == engine.config.conditioningDim) { "The voice encoder returned an incompatible embedding." }
-        emb.save(f)
-        return emb
+
+        f.delete()
+        val encoded = engine.encodeVoiceWithInfo(referenceAudio(id))
+        val embedding = encoded.embedding
+        require(embedding.dim == engine.config.conditioningDim) {
+            "The voice encoder returned an incompatible embedding."
+        }
+        val metadata = EmbeddingCacheMetadata(
+            bundle = bundle,
+            sourceFingerprint = sourceFingerprint,
+            encoderFingerprint = encoderId,
+            inputDurationSeconds = encoded.inputDurationSeconds,
+            embeddingFrames = embedding.frames,
+            frameRate = encoded.frameRate,
+        )
+        if (useCache) embedding.save(f) else f.delete()
+        metadataFile.writeText(json.encodeToString(EmbeddingCacheMetadata.serializer(), metadata))
+        return embedding
     }
+
+    /**
+     * Rebuilds a model-ready reference from the preserved decoded source and invalidates every
+     * model-specific embedding. Legacy voices without original.wav cannot be reprocessed.
+     */
+    fun reprocessCustomVoice(id: String, options: ReferenceAudioOptions): ReferenceAudioResult {
+        val source = originalRecordingAudio(id)
+            ?: error("This older voice has no preserved source recording, so it cannot be reprocessed.")
+        val result = ReferenceAudioProcessor.process(source, options)
+        require(result.retainedDurationSeconds >= 1.0) {
+            "At least one second of audio must remain after processing."
+        }
+        val destination = referenceFile(id)
+        val temporary = File(customDir(id), "reference.wav.tmp")
+        val backup = File(customDir(id), "reference.wav.previous")
+        try {
+            Wav.write(temporary, result.audio)
+            if (destination.exists() && !destination.renameTo(backup)) {
+                error("Could not safely prepare the old reference for replacement.")
+            }
+            if (!temporary.renameTo(destination)) {
+                backup.takeIf { it.exists() }?.renameTo(destination)
+                error("Could not install the newly processed reference.")
+            }
+            backup.delete()
+            invalidateEmbeddingCaches(id)
+            val meta = customMeta(id)
+            if (meta != null) {
+                File(customDir(id), "meta.json").writeText(
+                    json.encodeToString(CustomMeta.serializer(), meta.copy(processingOptions = options)),
+                )
+            }
+            changed()
+            return result
+        } finally {
+            temporary.delete()
+            if (backup.exists() && !destination.exists()) backup.renameTo(destination)
+            backup.delete()
+        }
+    }
+
+    fun prepareReference(audio: Audio, maxSec: Double = 20.0): Audio =
+        ReferenceAudioProcessor.process(
+            audio,
+            ReferenceAudioOptions(maxReferenceSeconds = maxSec),
+        ).audio
+
+    fun prepareReference(audio: Audio, options: ReferenceAudioOptions): ReferenceAudioResult =
+        ReferenceAudioProcessor.process(audio, options)
 
     // ------------------------------------------------------------------ listing
 
