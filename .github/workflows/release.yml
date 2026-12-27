@@ -54,7 +54,7 @@ jobs:
           POCKET_TTS_KEYSTORE: ${{ runner.temp }}/release.jks
           POCKET_TTS_KEYSTORE_PASSWORD: ${{ secrets.POCKET_TTS_KEYSTORE_PASSWORD }}
           POCKET_TTS_KEY_PASSWORD: ${{ secrets.POCKET_TTS_KEY_PASSWORD }}
-          POCKET_TTS_KEY_ALIAS: pocket-tts
+          POCKET_TTS_KEY_ALIAS: ${{ secrets.POCKET_TTS_KEY_ALIAS }}
         run: ./gradlew :app:assembleRelease
 
       - name: Verify the signature
@@ -72,8 +72,12 @@ jobs:
           fi
           # apksigner labels the signer block it found: "Signer #1" with a v1
           # signature, "V3.0 Signer" with only v2/v3. Match the digest line itself.
-          grep -qi "certificate SHA-256 digest: $EXPECTED_CERT_SHA256" signature.txt \
-            || { echo "::error::Signing certificate is not the expected release certificate."; exit 1; }
+          EXPECTED_NORMALIZED="$(printf '%s' "$EXPECTED_CERT_SHA256" | tr -d ':' | tr '[:upper:]' '[:lower:]')"
+          ACTUAL_NORMALIZED="$(grep -i 'certificate SHA-256 digest:' signature.txt | head -n 1 | sed 's/.*digest: *//' | tr -d ':' | tr '[:upper:]' '[:lower:]')"
+          if [ -z "$EXPECTED_NORMALIZED" ] || [ "$ACTUAL_NORMALIZED" != "$EXPECTED_NORMALIZED" ]; then
+            echo "::error::Signing certificate does not match POCKET_TTS_EXPECTED_CERT_SHA256."
+            exit 1
+          fi
           grep -q 'Number of signers: 1' signature.txt
           grep -q 'Verified using v2 scheme (APK Signature Scheme v2): true' signature.txt
           grep -q 'Verified using v3 scheme (APK Signature Scheme v3): true' signature.txt
