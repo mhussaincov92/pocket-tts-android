@@ -30,6 +30,9 @@ An unofficial, fully on-device Android port of [Kyutai's Pocket TTS](https://git
   * **Voices**: the 27 Kyutai voices (downloaded on demand) plus your own voices:
     * **Record**: choose a capture limit from 1 to 20 seconds (20 seconds by default). The original decoded recording is retained separately from the processed model reference. Consent is required.
     * **Import**: choose audio from any supported file; the selected first 1–20 seconds are retained as the decoded source, then processed into a separate model reference.
+    * **Prepare a reference**: choose Original, Clean or Enhanced as a starting point, then edit silence trimming, silence threshold and padding, peak or average-RMS normalisation, lightweight noise gating and gentle enhancement independently. These settings are shared across models because each saved voice has one prepared reference recording. They do not alter existing voices until you choose to reprocess one from its preserved source.
+    * **Conditioning**: set the maximum reference duration separately for each model, using that model's actual frame rate. You can disable saved speaker-embedding reuse or rebuild a custom voice's embedding. Cache reuse checks the source audio, encoder and saved tensor identity.
+    * **Processing limits**: noise reduction is a simple gate, not studio denoising, and can soften quiet syllables. Enhancement is a gentle high-pass filter and compressor, not AI voice restoration, and may change vocal tone. Original skips optional cleanup but still converts audio to the mono 24 kHz format required by the model.
     * **Kyutai library**: clone the public source clip of a built-in voice, which gives you an
       editable copy.
     * **Remix**: a voice reads a reference text with extra sampling variation. The result is
