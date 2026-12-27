@@ -115,7 +115,7 @@ class VoiceLab(private val app: PocketApp) {
             eng.synthesize(Catalog.referenceText(bundle), cv, SynthesisParams(seed = seed, playbackRate = OFFLINE), token, onAudio = { parts.add(it) })
             Audio(AudioOps.concat(parts), 24000)
         }
-        val note = "${app.voices.displayName(a)} ${(100 - weightOfB * 100).toInt()}% + ${(weightOfB * 100).toInt()}% ${app.voices.displayName(b)}"
+        val note = "${app.voices.displayName(a)} ${(100 - weightOfB * 100).toInt()}% + ${app.voices.displayName(b)} ${(weightOfB * 100).toInt()}%"
         val maxSamples = minOf(spoken.samples.size, spoken.sampleRate * 20)
         val original = Audio(spoken.samples.copyOf(maxSamples), spoken.sampleRate)
         val options = app.prefs.referenceProcessingOptions(bundle)
