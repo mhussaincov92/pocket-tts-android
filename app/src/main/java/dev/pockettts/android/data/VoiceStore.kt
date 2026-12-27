@@ -26,6 +26,15 @@ import java.util.zip.ZipOutputStream
 enum class VoiceOrigin { RECORDED, IMPORTED, LIBRARY, REMIX, BLEND }
 
 /** A voice as listed in the UI and exposed to Android. */
+data class VoiceConditioningInfo(
+    val bundle: String,
+    val inputDurationSeconds: Double,
+    val embeddingFrames: Int,
+    val frameRate: Double,
+    val conditioningLimitFrames: Int,
+)
+
+/** Saved voice metadata and access to the app's local audio/embedding files. */
 data class VoiceEntry(
     /** `b:<key>` for a built-in voice, `c:<uuid>` for a custom one. */
     val id: String,
@@ -345,6 +354,7 @@ class VoiceStore(private val context: Context) {
         bundle: String? = null, embedding: VoicePrompt.Embedding? = null,
         originalRecording: Audio? = null,
         processingOptions: ReferenceAudioOptions? = null,
+        conditioningInfo: VoiceConditioningInfo? = null,
     ): String {
         originalRecording?.let {
             require(it.durationSec in 0.5..20.5) { "The original recording must be between 0.5 and 20.5 seconds." }
@@ -354,7 +364,32 @@ class VoiceStore(private val context: Context) {
         try {
             Wav.write(referenceFile(id), reference)
             originalRecording?.let { Wav.write(originalRecordingFile(id), it) }
-            if (bundle != null && embedding != null) embedding.save(embeddingFile(id, bundle))
+            if (bundle != null && embedding != null) {
+                embedding.save(embeddingFile(id, bundle))
+                conditioningInfo?.takeIf { it.bundle == bundle }?.let { info ->
+                    val modelDir = File(context.filesDir, "models/$bundle")
+                    val modelConfig = File(modelDir, "bundle.json")
+                    val encoderFile = listOf("mimi_encoder.onnx", "mimi_encoder_int8.onnx", "mimi_encoder_int4.onnx")
+                        .map { File(modelDir, it) }.firstOrNull { it.isFile }
+                    if (modelConfig.isFile && encoderFile != null) {
+                        val encoderId = "$"+"{bundle}:"+sha256(modelConfig)+":"+encoderFile.name+":"+
+                            encoderFile.length()+":"+encoderFile.lastModified()+":"+info.conditioningLimitFrames
+                        File(dir, "emb_$"+"{bundle}.json").writeText(
+                            json.encodeToString(
+                                EmbeddingCacheMetadata.serializer(),
+                                EmbeddingCacheMetadata(
+                                    bundle = bundle,
+                                    sourceFingerprint = sha256(referenceFile(id)),
+                                    encoderFingerprint = encoderId,
+                                    inputDurationSeconds = info.inputDurationSeconds,
+                                    embeddingFrames = info.embeddingFrames,
+                                    frameRate = info.frameRate,
+                                ),
+                            ),
+                        )
+                    }
+                }
+            }
             File(dir, "meta.json").writeText(
                 json.encodeToString(
                     CustomMeta.serializer(),
