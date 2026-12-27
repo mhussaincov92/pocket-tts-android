@@ -206,9 +206,16 @@ fun SpeakScreen(app: PocketApp, openModels: () -> Unit) {
             LabeledSlider("Frames after end-of-speech", ui.framesAfterEos.toFloat(), -1f..10f, { if (it < 0) "auto" else it.roundToInt().toString() },
                 { v -> vm.update { it.copy(framesAfterEos = v.roundToInt()) } }, steps = 10,
                 help = "Extra 80 ms frames generated after the model signals the end of a sentence.")
-            LabeledSlider("First packet (frames)", ui.firstChunkFrames.toFloat(), 1f..minOf(8, ui.maxChunkFrames).toFloat(), { "${it.roundToInt()} (${it.roundToInt() * 80} ms)" },
-                { v -> vm.update { it.copy(firstChunkFrames = v.roundToInt()) } }, steps = (minOf(8, ui.maxChunkFrames) - 1).coerceAtLeast(0),
-                help = "Smaller starts playback sooner; larger is more robust on slow phones. It cannot exceed the maximum decoder batch.")
+            if (ui.maxChunkFrames <= 1) {
+                Text(
+                    "First audio packet: 1 frame. The maximum decoder batch is also 1 frame, so this setting cannot be increased.",
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            } else {
+                LabeledSlider("First packet (frames)", ui.firstChunkFrames.toFloat(), 1f..minOf(8, ui.maxChunkFrames).toFloat(), { "${it.roundToInt()} (${it.roundToInt() * 80} ms)" },
+                    { v -> vm.update { it.copy(firstChunkFrames = v.roundToInt()) } }, steps = (minOf(8, ui.maxChunkFrames) - 1).coerceAtLeast(0),
+                    help = "Smaller starts playback sooner; larger is more robust on slow phones. It cannot exceed the maximum decoder batch.")
+            }
 
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
