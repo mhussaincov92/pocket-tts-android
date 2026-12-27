@@ -151,7 +151,7 @@ measures latency and speed, clones a voice, and drives the real system `TextToSp
 The fork-specific voice-library regression suite is separate:
 
 ```
-./gradlew :app:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=dev.pockettts.android.features.VoiceFeatureRegressionTest
+./gradlew :app:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=dev.pockettts.android.features.VoiceFeatureRegressionTest,dev.pockettts.android.features.VoiceFeatureUiRegressionTest
 ```
 
 It runs only the two fork-specific regression classes for `.pocketvoice` backup/import and built-in-voice visibility, including Compose screen controls. It uses synthetic audio, requires no downloaded model, and does not repeat the upstream ONNX, tokenizer, synthesis or benchmark instrumentation tests. GitHub Actions runs this class on an Android 16 (API 36) emulator when the relevant feature code changes.
