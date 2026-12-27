@@ -58,6 +58,12 @@ data class BundleConfig(
     val defaultTemperature: Float? = null,
     val lsdSteps: Int? = null,
 ) {
+    init {
+        require(lsdSteps == null || lsdSteps > 0) {
+            "Model LSD steps must be a positive integer when specified."
+        }
+    }
+
     /** Number of positions of the transformer KV cache, which bounds voice + text + audio frames. */
     val kvCacheLength: Int
         get() = flowLmState.firstOrNull { it.key == "cache" }?.shape?.getOrNull(2)?.toInt() ?: 1000
