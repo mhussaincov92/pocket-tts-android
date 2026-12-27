@@ -612,6 +612,33 @@ class VoiceFeatureRegressionTest {
     }
 
     @Test
+    fun conditioningCacheClearRemovesCustomAndBuiltinTensorsWithoutDeletingMetadataWhenRequested() {
+        val bundle = Catalog.bundles.first { it.canClone }.id
+        val voiceId = createVoice()
+        val customDirectory = File(context.filesDir, "voices/custom/$voiceId")
+        val customTensor = File(customDirectory, "emb_$bundle.safetensors").apply { writeBytes(byteArrayOf(1, 2, 3)) }
+        val customMetadata = File(customDirectory, "emb_$bundle.json").apply { writeText("metadata") }
+        val builtinDirectory = File(context.filesDir, "voices/builtin/$bundle").apply { mkdirs() }
+        val builtinTensor = File(builtinDirectory, "fixture.emb.safetensors").apply { writeBytes(byteArrayOf(4, 5, 6)) }
+        val builtinMetadata = File(builtinDirectory, "fixture.emb.json").apply { writeText("metadata") }
+
+        voices.clearEmbeddingCache(bundle, preserveMetadata = true)
+
+        assertFalse(customTensor.exists())
+        assertFalse(builtinTensor.exists())
+        assertTrue(customMetadata.exists())
+        assertTrue(builtinMetadata.exists())
+
+        // A setting change such as a new conditioning limit invalidates both tensor and sidecar.
+        customTensor.writeBytes(byteArrayOf(1))
+        builtinTensor.writeBytes(byteArrayOf(2))
+        voices.clearEmbeddingCache(bundle)
+
+        assertFalse(customMetadata.exists())
+        assertFalse(builtinMetadata.exists())
+    }
+
+    @Test
     fun reprocessingUsesPreservedSourceAndInvalidatesSavedModelEmbedding() {
         val bundle = Catalog.bundles.first { it.canClone }.id
         val original = syntheticAudio(2.0)
