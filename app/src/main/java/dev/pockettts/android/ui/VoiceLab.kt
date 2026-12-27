@@ -118,7 +118,7 @@ class VoiceLab(private val app: PocketApp) {
         val note = "${app.voices.displayName(a)} ${(100 - weightOfB * 100).toInt()}% + ${app.voices.displayName(b)} ${(weightOfB * 100).toInt()}%"
         val maxSamples = minOf(spoken.samples.size, spoken.sampleRate * 20)
         val original = Audio(spoken.samples.copyOf(maxSamples), spoken.sampleRate)
-        val options = app.prefs.referenceProcessingOptions(bundle)
+        val options = app.prefs.referenceProcessingOptions()
         val processed = app.voices.prepareReference(original, options)
         val info = VoiceConditioningInfo(
             bundle, mixed.frames / eng.config.frameRate, mixed.frames,
