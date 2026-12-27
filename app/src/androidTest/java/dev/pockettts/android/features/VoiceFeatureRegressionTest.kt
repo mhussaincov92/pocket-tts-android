@@ -160,14 +160,14 @@ class VoiceFeatureRegressionTest {
     @Test
     fun systemLsdOverrideDefaultsOffAndPersistsMaximumPositiveInteger() {
         assertFalse(prefs.systemLsdStepsEnabled)
-        assertEquals(1, prefs.systemLsdSteps)
+        assertEquals(1L, prefs.systemLsdSteps)
 
         prefs.systemLsdStepsEnabled = true
-        prefs.systemLsdSteps = Int.MAX_VALUE
+        prefs.systemLsdSteps = Long.MAX_VALUE
 
         val reloaded = Prefs(context)
         assertTrue(reloaded.systemLsdStepsEnabled)
-        assertEquals(Int.MAX_VALUE, reloaded.systemLsdSteps)
+        assertEquals(Long.MAX_VALUE, reloaded.systemLsdSteps)
     }
 
     @Test(expected = IllegalArgumentException::class)
@@ -183,7 +183,7 @@ class VoiceFeatureRegressionTest {
     @Test
     fun systemSpeechParameterMappingUsesModelDefaultUntilOverrideIsEnabled() {
         prefs.systemTemperature = 0.65f
-        prefs.systemLsdSteps = Int.MAX_VALUE
+        prefs.systemLsdSteps = Long.MAX_VALUE
         val defaults = systemSynthesisParams(prefs, "same text", 1.25f)
 
         assertNull(defaults.lsdSteps)
@@ -195,7 +195,7 @@ class VoiceFeatureRegressionTest {
         prefs.systemDeterministic = false
         val overridden = systemSynthesisParams(prefs, "same text", 1.25f)
 
-        assertEquals(Int.MAX_VALUE, overridden.lsdSteps)
+        assertEquals(Long.MAX_VALUE, overridden.lsdSteps)
         assertNull(overridden.seed)
     }
 
@@ -204,14 +204,14 @@ class VoiceFeatureRegressionTest {
         val viewModel = SpeakViewModel(context.applicationContext as android.app.Application)
 
         val modelDefault = viewModel.params(
-            SpeakUi(lsdSteps = Int.MAX_VALUE, customLsdSteps = false),
+            SpeakUi(lsdSteps = Long.MAX_VALUE, customLsdSteps = false),
         )
         val maximumOverride = viewModel.params(
-            SpeakUi(lsdSteps = Int.MAX_VALUE, customLsdSteps = true),
+            SpeakUi(lsdSteps = Long.MAX_VALUE, customLsdSteps = true),
         )
 
         assertNull(modelDefault.lsdSteps)
-        assertEquals(Int.MAX_VALUE, maximumOverride.lsdSteps)
+        assertEquals(Long.MAX_VALUE, maximumOverride.lsdSteps)
     }
 
     @Test
