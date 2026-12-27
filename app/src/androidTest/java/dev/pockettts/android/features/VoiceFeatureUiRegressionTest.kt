@@ -95,6 +95,17 @@ class VoiceFeatureUiRegressionTest {
     }
 
     @Test
+    fun settingsAcceptsCustomTemperature() {
+        compose.setContent { MaterialTheme { SettingsScreen(app) } }
+
+        compose.onNodeWithTag("system-temperature").performTextReplacement("0.75")
+        compose.waitForIdle()
+
+        compose.onNodeWithTag("system-temperature").assertTextContains("0.75")
+        assertEquals(0.75f, app.prefs.systemTemperature, 0f)
+    }
+
+    @Test
     fun settingsAcceptsLargeCustomSamplerStepCount() {
         compose.setContent { MaterialTheme { SettingsScreen(app) } }
         assertFalse(app.prefs.systemLsdStepsEnabled)
@@ -113,6 +124,9 @@ class VoiceFeatureUiRegressionTest {
         compose.setContent { MaterialTheme { SpeakScreen(app, openModels = {}) } }
 
         compose.onNodeWithText("Generation settings").performClick()
+        compose.onNodeWithTag("speak-temperature").performTextReplacement("0.75")
+        compose.waitForIdle()
+        compose.onNodeWithTag("speak-temperature").assertTextContains("0.75")
         compose.onNodeWithContentDescription("Use a custom LSD sampler step count for Speak").performClick()
         compose.onNodeWithTag("speak-lsd-steps").performTextReplacement("9223372036854775807")
         compose.waitForIdle()
