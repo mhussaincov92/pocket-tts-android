@@ -463,7 +463,7 @@ class PocketTtsEngine(val bundleDir: File, val options: EngineOptions = EngineOp
         val enc = synchronized(encoderLock) {
             encoder ?: session(modelFile("mimi_encoder", allowInt8 = false), options.lmThreads).also { encoder = it }
         }
-        val embedding = floatTensor(pcm, 1, 1, pcm.size.toLong()).use { x ->
+        val encodedEmbedding = floatTensor(pcm, 1, 1, pcm.size.toLong()).use { x ->
             enc.run(mapOf("audio" to x)).use { r ->
                 val t = r.get(0) as OnnxTensor
                 val dim = t.info.shape.last().toInt()
@@ -471,6 +471,9 @@ class PocketTtsEngine(val bundleDir: File, val options: EngineOptions = EngineOp
                 VoicePrompt.Embedding(data.size / dim, dim, data)
             }
         }
+        // Report the frames that will actually be conditioned. The transformer may add a BOS
+        // frame later, but it must not silently use more speaker frames than this model setting.
+        val embedding = encodedEmbedding.truncated(options.maxVoiceFrames)
         return VoiceEncodingResult(
             embedding = embedding,
             inputDurationSeconds = pcm.size.toDouble() / sampleRate,
