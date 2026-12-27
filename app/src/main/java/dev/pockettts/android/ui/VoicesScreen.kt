@@ -375,6 +375,12 @@ fun VoicesScreen(app: PocketApp, openModels: () -> Unit) {
                             else "Saved voice · cloning unavailable for this model",
                         )
                         val info = app.voices.embeddingInfo(m.id, b)
+                        if (!app.voices.originalRecordingFile(m.id).isFile) {
+                            Text(
+                                "This older saved voice has no preserved original recording. Its reference cannot be reprocessed, but it can still be used and its speaker embedding can be rebuilt.",
+                                style = MaterialTheme.typography.bodySmall,
+                            )
+                        }
                         if (info != null) {
                             Text(
                                 "Last conditioning for $b: ${info.embeddingFrames} frames, %.1f seconds used".format(info.inputDurationSeconds) +
