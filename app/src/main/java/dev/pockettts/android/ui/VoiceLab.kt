@@ -61,6 +61,7 @@ class VoiceLab(private val app: PocketApp) {
             embeddingFrames = encoded.embedding.frames,
             frameRate = encoded.frameRate,
             conditioningLimitFrames = engine.options.maxVoiceFrames,
+            encoderFingerprint = app.voices.conditioningEncoderFingerprint(bundle, engine),
         )
         return VoiceDraft(bundle, original, ref, encoded.embedding, origin, note, options, info)
     }
@@ -123,6 +124,7 @@ class VoiceLab(private val app: PocketApp) {
         val info = VoiceConditioningInfo(
             bundle, mixed.frames / eng.config.frameRate, mixed.frames,
             eng.config.frameRate, eng.options.maxVoiceFrames,
+            app.voices.conditioningEncoderFingerprint(bundle, eng),
         )
         return VoiceDraft(bundle, original, processed.audio, mixed, VoiceOrigin.BLEND, note, options, info)
     }
@@ -163,7 +165,6 @@ class VoiceLab(private val app: PocketApp) {
             originalRecording = draft.originalRecording,
             processingOptions = draft.processingOptions,
             conditioningInfo = draft.conditioningInfo,
-            conditioningEngine = engines.engine(draft.bundle),
             cacheEmbedding = app.prefs.conditioningCacheEnabled(draft.bundle),
         )
 }
