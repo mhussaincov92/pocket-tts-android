@@ -206,6 +206,18 @@ class VoiceFeatureUiRegressionTest {
         compose.onNodeWithText("The entered limit is about 150 frames.", substring = true).assertExists()
     }
 
+    @Test
+    fun conditioningCacheToggleHasAccessibleExplanationAndPersists() {
+        compose.setContent { MaterialTheme { VoicesScreen(app, openModels = {}) } }
+        compose.onNodeWithText("Voice preparation and conditioning settings").performClick()
+
+        compose.onNode(hasContentDescription("Save and reuse speaker embedding cache for this model", substring = true))
+            .performClick()
+        compose.waitForIdle()
+
+        assertFalse(app.prefs.conditioningCacheEnabled(spec.id))
+    }
+
     private object FileRoots {
         fun clear(context: Context) {
             context.filesDir.resolve("voices").deleteRecursively()
