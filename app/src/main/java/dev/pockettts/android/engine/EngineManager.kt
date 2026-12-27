@@ -53,10 +53,13 @@ class EngineManager(
     private val activeVoiceUses = HashMap<String, Int>()
     /** The real synthesis tokens, grouped by voice so maintenance can stop system TTS as well as Speak. */
     private val activeVoiceTokens = HashMap<String, MutableSet<PocketTtsEngine.CancelToken>>()
+    /** Tokens grouped by model so releasing one language cannot cancel another model's speech. */
+    private val activeBundleTokens = HashMap<String, MutableSet<PocketTtsEngine.CancelToken>>()
     private val voicesUnderMaintenance = HashSet<String>()
 
     private fun beginVoiceUse(
         voiceId: String,
+        bundle: String,
         token: PocketTtsEngine.CancelToken? = null,
     ) = maintenanceLock.withLock {
         while (voiceId in voicesUnderMaintenance) {
@@ -68,17 +71,25 @@ class EngineManager(
             }
         }
         activeVoiceUses[voiceId] = (activeVoiceUses[voiceId] ?: 0) + 1
-        if (token != null) activeVoiceTokens.getOrPut(voiceId) { HashSet() }.add(token)
+        if (token != null) {
+            activeVoiceTokens.getOrPut(voiceId) { HashSet() }.add(token)
+            activeBundleTokens.getOrPut(bundle) { HashSet() }.add(token)
+        }
     }
 
     private fun endVoiceUse(
         voiceId: String,
+        bundle: String,
         token: PocketTtsEngine.CancelToken? = null,
     ) = maintenanceLock.withLock {
         if (token != null) {
             activeVoiceTokens[voiceId]?.let { tokens ->
                 tokens.remove(token)
                 if (tokens.isEmpty()) activeVoiceTokens.remove(voiceId)
+            }
+            activeBundleTokens[bundle]?.let { tokens ->
+                tokens.remove(token)
+                if (tokens.isEmpty()) activeBundleTokens.remove(bundle)
             }
         }
         val remaining = (activeVoiceUses[voiceId] ?: 1) - 1
@@ -162,11 +173,11 @@ class EngineManager(
 
     /** Prepares a voice without allowing its cached tensors to be replaced mid-load. */
     fun warmVoice(bundle: String, voiceId: String) {
-        beginVoiceUse(voiceId)
+        beginVoiceUse(voiceId, bundle)
         try {
             voice(bundle, voiceId)
         } finally {
-            endVoiceUse(voiceId)
+            endVoiceUse(voiceId, bundle)
         }
     }
 
@@ -270,19 +281,26 @@ class EngineManager(
         token: PocketTtsEngine.CancelToken,
         onAudio: (FloatArray) -> Unit,
     ): SynthesisStats {
-        beginVoiceUse(voiceId, token)
+        beginVoiceUse(voiceId, bundle, token)
         try {
             val v = voice(bundle, voiceId)
             if (token.isCancelled) return SynthesisStats(0, 0, 0.0, -1, 0, true)
             return v.engine.synthesize(text, v, params, token, onAudio = onAudio)
         } finally {
-            endVoiceUse(voiceId, token)
+            endVoiceUse(voiceId, bundle, token)
         }
     }
 
     /** Unloads one model, or all of them (settings changed, model deleted, memory pressure). */
     fun release(bundle: String? = null) {
-        current?.cancel()
+        val tokensToCancel = maintenanceLock.withLock {
+            if (bundle == null) activeBundleTokens.values.flatMap { it.toList() }.distinct()
+            else activeBundleTokens[bundle]?.toList().orEmpty()
+        }
+        // A full release also stops a newly-created job that has not entered synthesis yet.
+        // A model-specific release only stops registered jobs using that exact bundle.
+        if (bundle == null) current?.cancel()
+        tokensToCancel.forEach { it.cancel() }
         val victims = synchronized(lock) {
             val keys = if (bundle == null) loaded.keys.toList() else listOfNotNull(bundle.takeIf { it in loaded })
             keys.map { loaded.remove(it)!! }
