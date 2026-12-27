@@ -14,6 +14,13 @@ fun systemSynthesisParams(
 ): SynthesisParams = SynthesisParams(
     temperature = prefs.systemTemperature,
     lsdSteps = prefs.systemLsdSteps.takeIf { prefs.systemLsdStepsEnabled },
+    eosThreshold = prefs.systemEosThreshold.takeIf { prefs.systemEosThresholdEnabled },
+    framesAfterEos = prefs.systemFramesAfterEos.takeIf { prefs.systemFramesAfterEosEnabled },
+    noiseClamp = prefs.systemNoiseClamp.takeIf { prefs.systemNoiseClampEnabled },
+    minFramesBeforeEos = prefs.systemMinFramesBeforeEos.takeIf { prefs.systemMinFramesBeforeEosEnabled } ?: 6,
+    maxTokensPerChunk = prefs.systemMaxTokensPerChunk.takeIf { prefs.systemMaxTokensPerChunkEnabled },
+    firstChunkFrames = prefs.systemFirstChunkFrames,
+    maxChunkFrames = prefs.systemMaxChunkFrames,
     seed = if (prefs.systemDeterministic) text.hashCode().toLong() else null,
     playbackRate = playbackRate,
 )
