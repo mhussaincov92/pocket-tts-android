@@ -101,11 +101,11 @@ class VoiceFeatureUiRegressionTest {
 
         compose.onNodeWithContentDescription("Use a custom LSD sampler step count for system speech").performClick()
         compose.waitForIdle()
-        compose.onNodeWithTag("system-lsd-steps").performTextReplacement("2147483647")
+        compose.onNodeWithTag("system-lsd-steps").performTextReplacement("9223372036854775807")
         compose.waitForIdle()
 
         assertTrue(app.prefs.systemLsdStepsEnabled)
-        assertEquals(Int.MAX_VALUE, app.prefs.systemLsdSteps)
+        assertEquals(Long.MAX_VALUE, app.prefs.systemLsdSteps)
     }
 
     @Test
@@ -114,10 +114,10 @@ class VoiceFeatureUiRegressionTest {
 
         compose.onNodeWithText("Generation settings").performClick()
         compose.onNodeWithContentDescription("Use a custom LSD sampler step count for Speak").performClick()
-        compose.onNodeWithTag("speak-lsd-steps").performTextReplacement("2147483647")
+        compose.onNodeWithTag("speak-lsd-steps").performTextReplacement("9223372036854775807")
         compose.waitForIdle()
 
-        compose.onNodeWithTag("speak-lsd-steps").assertTextContains("2147483647")
+        compose.onNodeWithTag("speak-lsd-steps").assertTextContains("9223372036854775807")
     }
 
     @Test
