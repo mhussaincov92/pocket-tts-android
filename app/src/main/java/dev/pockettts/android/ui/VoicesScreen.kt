@@ -30,6 +30,7 @@ import androidx.compose.material.icons.filled.StarBorder
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -55,6 +56,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
@@ -189,11 +191,14 @@ fun VoicesScreen(app: PocketApp, openModels: () -> Unit) {
                         style = MaterialTheme.typography.bodySmall,
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        ReferenceAudioProfile.entries.forEach { profile ->
+                        listOf(ReferenceAudioProfile.ORIGINAL, ReferenceAudioProfile.CLEAN, ReferenceAudioProfile.ENHANCED).forEach { profile ->
                             TextButton(onClick = {
                                 app.prefs.setReferenceProcessingOptions(b, processingOptions.withProfile(profile))
                             }) { Text(if (processingOptions.profile == profile) "Selected: ${profile.name.lowercase()}" else profile.name.lowercase().replaceFirstChar { it.uppercase() }) }
                         }
+                    }
+                    if (processingOptions.profile == ReferenceAudioProfile.CUSTOM) {
+                        Text("Custom settings: one or more options have been changed since the last profile was selected.", style = MaterialTheme.typography.bodySmall)
                     }
                     Text(
                         "Original skips optional cleanup. Clean trims long silence and normalises level. Enhanced also applies a simple noise gate and gentle filtering/compression. Profiles are starting points; every option below remains editable.",
@@ -203,7 +208,7 @@ fun VoicesScreen(app: PocketApp, openModels: () -> Unit) {
                         "Maximum reference duration",
                         processingOptions.maxReferenceSeconds.toFloat(), 1f..20f,
                         { "%.1f seconds".format(it) },
-                        { value -> app.prefs.setReferenceProcessingOptions(b, processingOptions.copy(maxReferenceSeconds = value.toDouble())) },
+                        { value -> app.prefs.setReferenceProcessingOptions(b, processingOptions.copy(profile = ReferenceAudioProfile.CUSTOM, maxReferenceSeconds = value.toDouble())) },
                         help = "The app keeps no more than this much reference audio before voice conditioning.",
                     )
                     VoiceSettingsToggle(
@@ -211,24 +216,24 @@ fun VoicesScreen(app: PocketApp, openModels: () -> Unit) {
                         "Removes long quiet lead-in and tail sections. It does not cut short pauses inside speech.",
                         processingOptions.trimSilence,
                         "Trim quiet sections from voice reference audio",
-                    ) { app.prefs.setReferenceProcessingOptions(b, processingOptions.copy(trimSilence = it)) }
+                    ) { app.prefs.setReferenceProcessingOptions(b, processingOptions.copy(profile = ReferenceAudioProfile.CUSTOM, trimSilence = it)) }
                     if (processingOptions.trimSilence) {
                         LabeledSlider(
                             "Silence detection threshold", processingOptions.silenceThresholdDb, -65f..-25f,
                             { "%.0f dBFS".format(it) },
-                            { app.prefs.setReferenceProcessingOptions(b, processingOptions.copy(silenceThresholdDb = it)) },
+                            { app.prefs.setReferenceProcessingOptions(b, processingOptions.copy(profile = ReferenceAudioProfile.CUSTOM, silenceThresholdDb = it)) },
                             help = "A higher threshold treats more quiet sound as silence. If the beginning of a quiet voice disappears, lower the threshold.",
                         )
                         LabeledSlider(
                             "Minimum silence before trimming", processingOptions.minimumSilenceMs.toFloat(), 0f..1000f,
                             { "${it.toInt()} milliseconds" },
-                            { app.prefs.setReferenceProcessingOptions(b, processingOptions.copy(minimumSilenceMs = it.toInt())) },
+                            { app.prefs.setReferenceProcessingOptions(b, processingOptions.copy(profile = ReferenceAudioProfile.CUSTOM, minimumSilenceMs = it.toInt())) },
                             help = "A quiet section must last at least this long before it can be removed from an edge.",
                         )
                         LabeledSlider(
                             "Keep padding around speech", processingOptions.retainedPaddingMs.toFloat(), 0f..500f,
                             { "${it.toInt()} milliseconds" },
-                            { app.prefs.setReferenceProcessingOptions(b, processingOptions.copy(retainedPaddingMs = it.toInt())) },
+                            { app.prefs.setReferenceProcessingOptions(b, processingOptions.copy(profile = ReferenceAudioProfile.CUSTOM, retainedPaddingMs = it.toInt())) },
                             help = "Keeps a little quiet audio before and after the voice so word beginnings and endings are not clipped.",
                         )
                     }
@@ -237,13 +242,13 @@ fun VoicesScreen(app: PocketApp, openModels: () -> Unit) {
                         "Makes the recording louder or quieter so the model receives a more consistent level. Turn it off to keep the source level.",
                         processingOptions.normalise,
                         "Normalise voice reference recording level",
-                    ) { app.prefs.setReferenceProcessingOptions(b, processingOptions.copy(normalise = it)) }
+                    ) { app.prefs.setReferenceProcessingOptions(b, processingOptions.copy(profile = ReferenceAudioProfile.CUSTOM, normalise = it)) }
                     if (processingOptions.normalise) {
                         TextButton(onClick = {
                             val next = if (processingOptions.normalisationMode.name == "PEAK")
                                 ReferenceNormalisationMode.AVERAGE
                             else ReferenceNormalisationMode.PEAK
-                            app.prefs.setReferenceProcessingOptions(b, processingOptions.copy(normalisationMode = next))
+                            app.prefs.setReferenceProcessingOptions(b, processingOptions.copy(profile = ReferenceAudioProfile.CUSTOM, normalisationMode = next))
                         }) {
                             Text("Level matching: ${processingOptions.normalisationMode.name.lowercase().replaceFirstChar { it.uppercase() }}")
                         }
@@ -259,12 +264,12 @@ fun VoicesScreen(app: PocketApp, openModels: () -> Unit) {
                         "Uses a lightweight noise gate to turn down very quiet sections. It is not studio-quality noise removal and can soften quiet syllables if set too strongly.",
                         processingOptions.noiseReductionEnabled,
                         "Reduce quiet background noise in the voice reference",
-                    ) { app.prefs.setReferenceProcessingOptions(b, processingOptions.copy(noiseReductionEnabled = it)) }
+                    ) { app.prefs.setReferenceProcessingOptions(b, processingOptions.copy(profile = ReferenceAudioProfile.CUSTOM, noiseReductionEnabled = it)) }
                     if (processingOptions.noiseReductionEnabled) {
                         LabeledSlider(
                             "Noise reduction strength", processingOptions.noiseReductionStrength, 0f..1f,
                             { "%.2f".format(it) },
-                            { app.prefs.setReferenceProcessingOptions(b, processingOptions.copy(noiseReductionStrength = it)) },
+                            { app.prefs.setReferenceProcessingOptions(b, processingOptions.copy(profile = ReferenceAudioProfile.CUSTOM, noiseReductionStrength = it)) },
                             help = "Start gently. Stronger settings can remove quiet parts of a person's voice as well as background noise.",
                         )
                     }
@@ -273,12 +278,12 @@ fun VoicesScreen(app: PocketApp, openModels: () -> Unit) {
                         "Reduces some low rumble and gently evens out loud peaks. It can change the tone of the recording; turn it off for the most natural result.",
                         processingOptions.enhancementEnabled,
                         "Apply light filtering and compression to the voice reference",
-                    ) { app.prefs.setReferenceProcessingOptions(b, processingOptions.copy(enhancementEnabled = it)) }
+                    ) { app.prefs.setReferenceProcessingOptions(b, processingOptions.copy(profile = ReferenceAudioProfile.CUSTOM, enhancementEnabled = it)) }
                     if (processingOptions.enhancementEnabled) {
                         LabeledSlider(
                             "Enhancement strength", processingOptions.enhancementStrength, 0f..1f,
                             { "%.2f".format(it) },
-                            { app.prefs.setReferenceProcessingOptions(b, processingOptions.copy(enhancementStrength = it)) },
+                            { app.prefs.setReferenceProcessingOptions(b, processingOptions.copy(profile = ReferenceAudioProfile.CUSTOM, enhancementStrength = it)) },
                             help = "Higher values apply stronger rumble filtering and peak compression.",
                         )
                     }
@@ -317,7 +322,7 @@ fun VoicesScreen(app: PocketApp, openModels: () -> Unit) {
                         app.engines.release(b)
                     }
                     Text(
-                        "A speaker embedding belongs to one model. Changing the source recording, processing recipe, model export or conditioning limit makes the old embedding stale and it must be rebuilt.",
+                        "A speaker embedding belongs to one model. Changing the source recording, processing recipe, model export or conditioning limit makes the old embedding stale and it must be rebuilt. The original voice recording is kept once; reprocessing it changes the prepared reference for every model and removes the old cached embeddings for all models.",
                         style = MaterialTheme.typography.bodySmall,
                     )
                 }
@@ -393,6 +398,7 @@ fun VoicesScreen(app: PocketApp, openModels: () -> Unit) {
                             })
                             DropdownMenuItem(
                                 text = { Text("Rebuild speaker embedding") },
+                                enabled = spec.canClone,
                                 onClick = {
                                     menu = false
                                     busyKey = id
@@ -417,12 +423,13 @@ fun VoicesScreen(app: PocketApp, openModels: () -> Unit) {
                                     busyKey = "reprocess-$id"
                                     scope.launch {
                                         try {
+                                            app.engines.cancelCurrent()
                                             app.engines.forgetVoice(id)
                                             val result = withContext(Dispatchers.IO) {
                                                 app.voices.reprocessCustomVoice(m.id, processingOptions)
                                             }
                                             app.engines.forgetVoice(id)
-                                            message = "Reference reprocessed. ${"%.1f".format(result.retainedDurationSeconds)} seconds retained. Rebuild its speaker embedding when ready."
+                                            message = "Reference reprocessed. ${"%.1f".format(result.retainedDurationSeconds)} seconds retained. Old embeddings for every model were removed and will be rebuilt when each model next needs this voice."
                                         } catch (e: Throwable) {
                                             message = "Reprocessing failed: ${e.message}"
                                         } finally { busyKey = null }
