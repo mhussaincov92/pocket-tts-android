@@ -36,7 +36,7 @@ An unofficial, fully on-device Android port of [Kyutai's Pocket TTS](https://git
       aligned and interpolated.
     * Star a voice to make it the system default for that language.
     * Hide built-in preset voices from the app and Android's advertised TTS voice list; the engine keeps an internal fallback.
-    * Export a **Pocket Voice backup** and import it later. The backup contains the stored reference WAV (currently after the app's preparation steps), voice details, and any cached model-specific speaker-embedding `.safetensors` files. Keeping a separate untouched source recording is a planned improvement.
+    * Export a **Pocket Voice backup** and import it later. New voices retain the decoded source recording separately from the processed reference WAV; backups carry both when the source is available, plus voice details and cached model-specific speaker-embedding `.safetensors` files. Imported media is decoded to mono audio by Android before the app processes it. Older saved voices and version-1 backups only have the processed reference, so they are not labelled as having an untouched source recording.
       These are this Android app's encoder embeddings; they are not interchangeable with the full transformer-state files produced by Kyutai's Python `pocket-tts export-voice` command.
   * **Models**: download or delete language models. See the table below.
   * **Settings**: system speech-generation temperature, an optional custom LSD-step override
@@ -46,6 +46,18 @@ An unofficial, fully on-device Android port of [Kyutai's Pocket TTS](https://git
     not guaranteed to improve speech quality.
 
 Speech processing and voice storage stay on the phone. Network use is for downloading model files and preset voices; voice backups leave the phone only when the user explicitly exports or shares one.
+
+## Versioning
+
+The first public APK is planned as **0.1.0**. The version scheme is:
+
+- Bug-fix-only releases increment the patch number: 0.1.1, 0.1.2.
+- Feature releases increment the minor number: 0.2.0, 0.3.0.
+- A substantially larger milestone can move to 1.0.0.
+- After 1.0.0, bug fixes use 1.0.1, 1.0.2 and feature releases use 1.1.0, 1.2.0.
+- Android's internal `versionCode` increases for every published APK, regardless of the displayed version.
+
+The release workflow only publishes a tagged APK after the core tests, signing-secret checks and release-certificate verification succeed.
 
 ## Languages
 

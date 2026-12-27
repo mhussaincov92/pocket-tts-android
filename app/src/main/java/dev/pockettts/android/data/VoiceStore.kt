@@ -37,8 +37,8 @@ data class VoiceEntry(
 
 /**
  * Built-in voices are model-specific transformer states downloaded per language.
- * Custom voices are stored as a reference recording (the source of truth, usable by every
- * language model) plus a per-model cache of the speaker embedding computed from it.
+ * Custom voices are stored as a pre-processing source recording, a model-ready reference audio
+ * file, and a per-model cache of the speaker embedding computed from that reference.
  */
 class VoiceStore(private val context: Context) {
     private val builtinRoot = File(context.filesDir, "voices/builtin")
@@ -117,18 +117,26 @@ class VoiceStore(private val context: Context) {
         val version: Int,
         val voice: CustomMeta,
         val embeddingBundles: List<String>,
+        val hasOriginalRecording: Boolean = false,
     )
 
-    /** Writes a portable .pocketvoice ZIP containing the source WAV, metadata and cached embeddings. */
+    /** Writes a portable .pocketvoice ZIP containing the prepared reference, optional source WAV, metadata and embeddings. */
     fun exportCustom(id: String, output: OutputStream) {
         val meta = customMeta(id) ?: error("Voice $id was not found")
         val reference = referenceFile(id).takeIf { it.isFile } ?: error("Voice $id has no reference recording")
+        val originalRecording = originalRecordingFile(id).takeIf { it.isFile }
         val embeddings = customDir(id).listFiles().orEmpty().mapNotNull { file ->
             if (!file.name.startsWith("emb_") || !file.name.endsWith(".safetensors")) return@mapNotNull null
             val bundle = file.name.removePrefix("emb_").removeSuffix(".safetensors")
             if (Catalog.bundle(bundle)?.canClone == true && file.isFile) bundle to file else null
         }.sortedBy { it.first }
-        val manifest = BackupManifest("pocket-tts-voice", 1, meta, embeddings.map { it.first })
+        val manifest = BackupManifest(
+            format = "pocket-tts-voice",
+            version = 2,
+            voice = meta,
+            embeddingBundles = embeddings.map { it.first },
+            hasOriginalRecording = originalRecording != null,
+        )
         ZipOutputStream(output.buffered()).use { zip ->
             zip.putNextEntry(ZipEntry("manifest.json"))
             zip.write(json.encodeToString(BackupManifest.serializer(), manifest).toByteArray(Charsets.UTF_8))
@@ -140,6 +148,7 @@ class VoiceStore(private val context: Context) {
                 zip.closeEntry()
             }
             addFile("reference.wav", reference)
+            originalRecording?.let { addFile("original.wav", it) }
             embeddings.forEach { (bundle, file) -> addFile("embeddings/$bundle.safetensors", file) }
         }
     }
@@ -161,7 +170,7 @@ class VoiceStore(private val context: Context) {
                         continue
                     }
                     val name = entry.name
-                    val safe = name == "manifest.json" || name == "reference.wav" ||
+                    val safe = name == "manifest.json" || name == "reference.wav" || name == "original.wav" ||
                         Regex("embeddings/[A-Za-z0-9_.-]+\\.safetensors").matches(name)
                     require(safe) { "The backup contains an unsupported file: $name" }
                     require(name !in extracted) { "The backup contains a duplicate file: $name" }
@@ -189,18 +198,29 @@ class VoiceStore(private val context: Context) {
             val reference = extracted["reference.wav"] ?: error("The backup is missing its original recording.")
             require(manifestFile.length() <= 256L * 1024) { "The backup manifest is too large." }
             val manifest = json.decodeFromString(BackupManifest.serializer(), manifestFile.readText())
-            require(manifest.format == "pocket-tts-voice" && manifest.version == 1) {
+            require(manifest.format == "pocket-tts-voice" && manifest.version in 1..2) {
                 "This Pocket TTS voice backup version is not supported."
             }
+            // Version 1 backups contain only the prepared reference. Never pretend that it is
+            // the untouched source recording when importing a legacy archive.
+            val hasOriginalRecording = manifest.version >= 2 && manifest.hasOriginalRecording
             require(manifest.embeddingBundles.size <= 62) { "The backup lists too many model embeddings." }
             require(manifest.embeddingBundles.distinct().size == manifest.embeddingBundles.size) {
                 "The backup lists the same model embedding more than once."
             }
-            val expectedEntries = setOf("manifest.json", "reference.wav") + manifest.embeddingBundles.map { "embeddings/$it.safetensors" }
+            val expectedEntries = setOf("manifest.json", "reference.wav") +
+                manifest.embeddingBundles.map { "embeddings/$it.safetensors" } +
+                if (hasOriginalRecording) setOf("original.wav") else emptySet()
             require(extracted.keys == expectedEntries) { "The backup contents do not match its manifest." }
 
             val audio = Wav.read(reference)
             require(audio.durationSec in 0.5..20.5) { "The reference recording has an unsupported length." }
+            val originalRecording = if (hasOriginalRecording) {
+                val source = extracted["original.wav"] ?: error("The backup is missing its original recording.")
+                val sourceAudio = Wav.read(source)
+                require(sourceAudio.durationSec in 0.5..20.5) { "The original recording has an unsupported length." }
+                source
+            } else null
             for (bundle in manifest.embeddingBundles) {
                 require(Catalog.bundle(bundle)?.canClone == true) { "The backup contains an embedding for an unsupported model: $bundle" }
                 val embeddingFile = extracted.getValue("embeddings/$bundle.safetensors")
@@ -216,6 +236,7 @@ class VoiceStore(private val context: Context) {
             destination.mkdirs()
             try {
                 reference.copyTo(File(destination, "reference.wav"))
+                originalRecording?.copyTo(File(destination, "original.wav"))
                 manifest.embeddingBundles.forEach { bundle ->
                     extracted.getValue("embeddings/$bundle.safetensors")
                         .copyTo(File(destination, "emb_$bundle.safetensors"))
@@ -237,6 +258,11 @@ class VoiceStore(private val context: Context) {
         }
     }
     fun referenceFile(id: String) = File(customDir(id), "reference.wav")
+    /** The decoded source clip before trimming, resampling or normalisation; absent on legacy voices. */
+    fun originalRecordingFile(id: String) = File(customDir(id), "original.wav")
+    fun originalRecordingAudio(id: String): Audio? =
+        originalRecordingFile(id).takeIf { it.isFile }?.let { Wav.read(it) }
+
     private fun embeddingFile(id: String, bundle: String) = File(customDir(id), "emb_$bundle.safetensors")
 
     fun customMetas(): List<CustomMeta> =
@@ -256,12 +282,27 @@ class VoiceStore(private val context: Context) {
     fun createCustom(
         name: String, origin: VoiceOrigin, note: String, reference: Audio, consent: Boolean,
         bundle: String? = null, embedding: VoicePrompt.Embedding? = null,
+        originalRecording: Audio? = null,
     ): String {
+        originalRecording?.let {
+            require(it.durationSec in 0.5..20.5) { "The original recording must be between 0.5 and 20.5 seconds." }
+        }
         val id = UUID.randomUUID().toString().substring(0, 8)
         val dir = customDir(id).apply { mkdirs() }
-        Wav.write(File(dir, "reference.wav"), reference)
-        if (bundle != null && embedding != null) embedding.save(embeddingFile(id, bundle))
-        File(dir, "meta.json").writeText(json.encodeToString(CustomMeta.serializer(), CustomMeta(id, name.trim().ifEmpty { "Voice $id" }, origin, note, consent = consent)))
+        try {
+            Wav.write(referenceFile(id), reference)
+            originalRecording?.let { Wav.write(originalRecordingFile(id), it) }
+            if (bundle != null && embedding != null) embedding.save(embeddingFile(id, bundle))
+            File(dir, "meta.json").writeText(
+                json.encodeToString(
+                    CustomMeta.serializer(),
+                    CustomMeta(id, name.trim().ifEmpty { "Voice $id" }, origin, note, consent = consent),
+                ),
+            )
+        } catch (t: Throwable) {
+            dir.deleteRecursively()
+            throw t
+        }
         changed()
         return id
     }

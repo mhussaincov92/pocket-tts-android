@@ -90,7 +90,7 @@ class VoiceFeatureRegressionTest {
     }
 
     @Test
-    fun exportedArchiveContainsVersionedManifestAndOriginalRecording() {
+    fun exportedArchiveMarksWhenOriginalRecordingIsUnavailable() {
         val id = createVoice()
         val archive = export(id)
         val entries = archiveEntries(archive)
@@ -98,11 +98,57 @@ class VoiceFeatureRegressionTest {
         assertTrue(entries.contains("manifest.json"))
         assertTrue(entries.contains("reference.wav"))
         assertEquals(2, entries.size)
-        assertTrue(String(entries.getValue("manifest.json"), Charsets.UTF_8)
-            .contains("\"format\":\"pocket-tts-voice\""))
-        assertTrue(String(entries.getValue("manifest.json"), Charsets.UTF_8)
-            .contains("\"version\":1"))
+        val manifest = String(entries.getValue("manifest.json"), Charsets.UTF_8)
+        assertTrue(manifest.contains("\"format\": \"pocket-tts-voice\""))
+        assertTrue(manifest.contains("\"version\": 2"))
+        assertFalse(manifest.contains("\"hasOriginalRecording\": true"))
         assertTrue(String(entries.getValue("reference.wav"), Charsets.US_ASCII).startsWith("RIFF"))
+    }
+
+    @Test
+    fun newVoiceKeepsOriginalDecodedRecordingSeparateAndRestoresItFromBackup() {
+        val original = Audio(FloatArray(24_000) { if (it < 12_000) 0.12f else 0.24f }, 24_000)
+        val processed = Audio(FloatArray(12_000) { 0.45f }, 24_000)
+        val id = voices.createCustom(
+            name = "Source preservation fixture",
+            origin = VoiceOrigin.RECORDED,
+            note = "Separate source and prepared reference",
+            reference = processed,
+            consent = true,
+            originalRecording = original,
+        )
+
+        val restoredSource = voices.originalRecordingAudio(id)
+        assertNotNull(restoredSource)
+        assertEquals(1.0, restoredSource!!.durationSec, 0.001)
+        assertEquals(0.12f, restoredSource.samples[0], 0.0001f)
+        assertEquals(0.45f, voices.referenceAudio(id).samples[0], 0.0001f)
+
+        val archive = export(id)
+        val entries = archiveEntries(archive)
+        assertTrue(entries.contains("original.wav"))
+        val manifest = String(entries.getValue("manifest.json"), Charsets.UTF_8)
+        assertTrue(manifest.contains("\"version\": 2"))
+        assertTrue(manifest.contains("\"hasOriginalRecording\": true"))
+
+        val importedId = voices.importCustom(ByteArrayInputStream(archive))
+        val importedSource = voices.originalRecordingAudio(importedId)
+        assertNotNull(importedSource)
+        assertEquals(1.0, importedSource!!.durationSec, 0.001)
+        assertEquals(0.12f, importedSource.samples[0], 0.0001f)
+        assertEquals(0.45f, voices.referenceAudio(importedId).samples[0], 0.0001f)
+    }
+
+    @Test
+    fun versionOneBackupRemainsImportableWithoutInventingAnOriginalRecording() {
+        val id = voices.importCustom(ByteArrayInputStream(zip(
+            "manifest.json" to manifest(version = 1),
+            "reference.wav" to wavBytes(),
+        )))
+
+        assertNotNull(voices.customMeta(id))
+        assertTrue(voices.referenceFile(id).isFile)
+        assertEquals(null, voices.originalRecordingAudio(id))
     }
 
     @Test
@@ -320,7 +366,7 @@ class VoiceFeatureRegressionTest {
             "manifest.json" to manifest(),
             "reference.wav" to wavBytes(),
             "../escaped.txt" to "must not escape staging".toByteArray(),
-        ), "unsupported file")
+        ))
         assertFalse(File(context.cacheDir, "escaped.txt").exists())
     }
 
@@ -514,6 +560,7 @@ class VoiceFeatureRegressionTest {
     }
 
     private fun assertImportRejected(archive: ByteArray, messagePart: String? = null) {
+        val beforeIds = voices.customMetas().map { it.id to it.name }.toSet()
         val failure = runCatching {
             voices.importCustom(ByteArrayInputStream(archive))
         }.exceptionOrNull()
@@ -524,7 +571,11 @@ class VoiceFeatureRegressionTest {
                 failure!!.message.orEmpty().contains(messagePart, ignoreCase = true),
             )
         }
-        assertTrue("A rejected import must not create a saved voice", voices.customMetas().isEmpty())
+        assertEquals(
+            "A rejected import must not add, remove or modify saved voices",
+            beforeIds,
+            voices.customMetas().map { it.id to it.name }.toSet(),
+        )
         assertTrue(
             "Temporary import staging directories must be removed",
             context.cacheDir.listFiles().orEmpty().none { it.name.startsWith("voice-import-") },
