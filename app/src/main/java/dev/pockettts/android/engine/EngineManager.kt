@@ -13,6 +13,8 @@ import dev.pockettts.core.SynthesisParams
 import dev.pockettts.core.SynthesisStats
 import dev.pockettts.core.VoicePrompt
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.locks.ReentrantLock
+import kotlin.concurrent.withLock
 
 /**
  * Owns the loaded models and their conditioned voices. The two most recently used models stay
@@ -40,6 +42,58 @@ class EngineManager(
     /** One lock per model, held while it loads or conditions a voice. */
     private val bundleLocks = ConcurrentHashMap<String, Any>()
     @Volatile private var current: PocketTtsEngine.CancelToken? = null
+
+    /** Prevents a voice's cached tensors being replaced while that same voice is speaking. */
+    private val maintenanceLock = ReentrantLock()
+    private val maintenanceChanged = maintenanceLock.newCondition()
+    private val activeVoiceUses = HashMap<String, Int>()
+    private val voicesUnderMaintenance = HashSet<String>()
+
+    private fun beginVoiceUse(voiceId: String) = maintenanceLock.withLock {
+        while (voiceId in voicesUnderMaintenance) {
+            try {
+                maintenanceChanged.await()
+            } catch (interrupted: InterruptedException) {
+                Thread.currentThread().interrupt()
+                throw IllegalStateException("Interrupted while waiting for voice maintenance to finish.", interrupted)
+            }
+        }
+        activeVoiceUses[voiceId] = (activeVoiceUses[voiceId] ?: 0) + 1
+    }
+
+    private fun endVoiceUse(voiceId: String) = maintenanceLock.withLock {
+        val remaining = (activeVoiceUses[voiceId] ?: 1) - 1
+        if (remaining <= 0) activeVoiceUses.remove(voiceId) else activeVoiceUses[voiceId] = remaining
+        maintenanceChanged.signalAll()
+    }
+
+    /**
+     * Stops and waits for synthesis using this voice before replacing its audio or embedding.
+     * New requests for this same voice wait until [operation] finishes; other voices remain usable.
+     */
+    fun <T> withVoiceMaintenance(voiceId: String, operation: () -> T): T {
+        maintenanceLock.withLock {
+            check(voicesUnderMaintenance.add(voiceId)) { "This voice is already being updated." }
+            current?.cancel()
+            try {
+                while ((activeVoiceUses[voiceId] ?: 0) > 0) maintenanceChanged.await()
+            } catch (interrupted: InterruptedException) {
+                voicesUnderMaintenance.remove(voiceId)
+                maintenanceChanged.signalAll()
+                Thread.currentThread().interrupt()
+                throw IllegalStateException("Interrupted while waiting for voice playback to stop.", interrupted)
+            }
+        }
+        try {
+            forgetVoice(voiceId)
+            return operation()
+        } finally {
+            maintenanceLock.withLock {
+                voicesUnderMaintenance.remove(voiceId)
+                maintenanceChanged.signalAll()
+            }
+        }
+    }
 
     fun isLoaded(bundle: String): Boolean = synchronized(lock) { bundle in loaded }
 
@@ -120,17 +174,18 @@ class EngineManager(
      */
     fun recondition(bundle: String, voiceId: String) {
         require(voiceId.startsWith("c:")) { "Only saved custom voices can be reconditioned." }
-        current?.cancel()
-        val loadedModel = load(bundle)
-        synchronized(bundleLock(bundle)) {
-            synchronized(lock) { loadedModel.voices.remove(voiceId)?.close() }
-            val embedding = voices.customEmbedding(
-                voiceId.removePrefix("c:"), bundle, loadedModel.engine,
-                useCache = prefs.conditioningCacheEnabled(bundle),
-                forceRebuild = true,
-            )
-            val conditioned = loadedModel.engine.conditionVoice(embedding)
-            synchronized(lock) { loadedModel.voices[voiceId] = conditioned }
+        withVoiceMaintenance(voiceId) {
+            val loadedModel = load(bundle)
+            synchronized(bundleLock(bundle)) {
+                synchronized(lock) { loadedModel.voices.remove(voiceId)?.close() }
+                val embedding = voices.customEmbedding(
+                    voiceId.removePrefix("c:"), bundle, loadedModel.engine,
+                    useCache = prefs.conditioningCacheEnabled(bundle),
+                    forceRebuild = true,
+                )
+                val conditioned = loadedModel.engine.conditionVoice(embedding)
+                synchronized(lock) { loadedModel.voices[voiceId] = conditioned }
+            }
         }
     }
 
@@ -176,9 +231,14 @@ class EngineManager(
         token: PocketTtsEngine.CancelToken,
         onAudio: (FloatArray) -> Unit,
     ): SynthesisStats {
-        val v = voice(bundle, voiceId)
-        if (token.isCancelled) return SynthesisStats(0, 0, 0.0, -1, 0, true)
-        return v.engine.synthesize(text, v, params, token, onAudio = onAudio)
+        beginVoiceUse(voiceId)
+        try {
+            val v = voice(bundle, voiceId)
+            if (token.isCancelled) return SynthesisStats(0, 0, 0.0, -1, 0, true)
+            return v.engine.synthesize(text, v, params, token, onAudio = onAudio)
+        } finally {
+            endVoiceUse(voiceId)
+        }
     }
 
     /** Unloads one model, or all of them (settings changed, model deleted, memory pressure). */
