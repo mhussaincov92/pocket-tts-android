@@ -134,6 +134,16 @@ class EngineManager(
         }
     }
 
+    /** Prepares a voice without allowing its cached tensors to be replaced mid-load. */
+    fun warmVoice(bundle: String, voiceId: String) {
+        beginVoiceUse(voiceId)
+        try {
+            voice(bundle, voiceId)
+        } finally {
+            endVoiceUse(voiceId)
+        }
+    }
+
     /** Loads (or returns) the engine of [bundle]. Blocking: call off the main thread. */
     fun engine(bundle: String): PocketTtsEngine = load(bundle).engine
 
