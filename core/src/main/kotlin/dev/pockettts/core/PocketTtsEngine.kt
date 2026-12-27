@@ -55,11 +55,34 @@ data class SynthesisParams(
         require(lsdSteps == null || lsdSteps > 0L) {
             "LSD steps must be a positive integer when specified."
         }
-        require(noiseClamp == null || noiseClamp.isFinite() && noiseClamp >= 0f) {
-            "Noise clamp must be a finite, non-negative number when specified."
+        require(eosThreshold == null || eosThreshold.isFinite()) {
+            "End-of-speech threshold must be finite when specified."
+        }
+        require(framesAfterEos == null || framesAfterEos >= 0) {
+            "Frames after end of speech cannot be negative."
+        }
+        require(minFramesBeforeEos >= 0) {
+            "Minimum frames before end of speech cannot be negative."
+        }
+        require(maxTokensPerChunk == null || maxTokensPerChunk > 0) {
+            "Text chunk token limit must be positive when specified."
+        }
+        require(firstChunkFrames > 0 && maxChunkFrames > 0) {
+            "Audio packet and decoder batch frame counts must be positive."
+        }
+        require(playbackRate.isFinite() && playbackRate > 0f) {
+            "Playback rate must be a finite positive number."
         }
     }
 }
+
+data class VoiceEncodingResult(
+    val embedding: VoicePrompt.Embedding,
+    /** Actual seconds of reference audio passed to the encoder after its duration cap. */
+    val inputDurationSeconds: Double,
+    val inputSamples: Int,
+    val frameRate: Double,
+)
 
 data class SynthesisStats(
     val chunks: Int,
@@ -416,23 +439,44 @@ class PocketTtsEngine(val bundleDir: File, val options: EngineOptions = EngineOp
      * Encodes a reference recording (mono, any sample rate) into a speaker embedding. 5-15 s of
      * clean speech works best; the audio's quality and room sound are reproduced too.
      */
-    fun encodeVoice(audio: Audio, maxSeconds: Double = options.maxVoiceFrames / config.frameRate): VoicePrompt.Embedding {
+    /** Current duration cap in seconds for this model's encoder. */
+    val conditioningMaxSeconds: Double get() = options.maxVoiceFrames / config.frameRate
+
+    fun encodeVoice(
+        audio: Audio,
+        maxSeconds: Double = conditioningMaxSeconds,
+    ): VoicePrompt.Embedding = encodeVoiceWithInfo(audio, maxSeconds).embedding
+
+    /**
+     * Encodes a reference while also reporting exactly how much resampled audio reached Mimi.
+     * The returned embedding frame count is the actual encoder output, not a duration estimate.
+     */
+    fun encodeVoiceWithInfo(
+        audio: Audio,
+        maxSeconds: Double = conditioningMaxSeconds,
+    ): VoiceEncodingResult {
+        require(maxSeconds.isFinite() && maxSeconds > 0.0) { "Conditioning duration must be positive." }
         var pcm = if (audio.sampleRate != sampleRate) AudioOps.resample(audio.samples, audio.sampleRate, sampleRate) else audio.samples
-        val maxLen = (maxSeconds * sampleRate).toInt()
+        val maxLen = (maxSeconds * sampleRate).toInt().coerceAtLeast(config.samplesPerFrame)
         if (pcm.size > maxLen) pcm = pcm.copyOf(maxLen)
         require(pcm.size >= config.samplesPerFrame) { "Reference audio is too short" }
         val enc = synchronized(encoderLock) {
             encoder ?: session(modelFile("mimi_encoder", allowInt8 = false), options.lmThreads).also { encoder = it }
         }
-        floatTensor(pcm, 1, 1, pcm.size.toLong()).use { x ->
+        val embedding = floatTensor(pcm, 1, 1, pcm.size.toLong()).use { x ->
             enc.run(mapOf("audio" to x)).use { r ->
                 val t = r.get(0) as OnnxTensor
-                val shape = t.info.shape
-                val dim = shape.last().toInt()
+                val dim = t.info.shape.last().toInt()
                 val data = t.floats()
-                return VoicePrompt.Embedding(data.size / dim, dim, data)
+                VoicePrompt.Embedding(data.size / dim, dim, data)
             }
         }
+        return VoiceEncodingResult(
+            embedding = embedding,
+            inputDurationSeconds = pcm.size.toDouble() / sampleRate,
+            inputSamples = pcm.size,
+            frameRate = config.frameRate,
+        )
     }
 
     /** Frees the (large, rarely used) voice encoder until it is needed again. */
