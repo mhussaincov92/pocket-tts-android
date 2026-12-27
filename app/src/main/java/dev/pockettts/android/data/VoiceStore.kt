@@ -77,6 +77,7 @@ class VoiceStore(private val context: Context) {
         val inputDurationSeconds: Double,
         val embeddingFrames: Int,
         val frameRate: Double,
+        val embeddingFingerprint: String? = null,
         val updatedAt: Long = System.currentTimeMillis(),
     )
 
@@ -93,6 +94,8 @@ class VoiceStore(private val context: Context) {
 
     /** Cached speaker embedding of a clip voice. */
     fun builtinClipEmbedding(bundle: String, key: String) = File(builtinRoot, "$bundle/$key.emb.safetensors")
+    private fun builtinClipEmbeddingMetadata(bundle: String, key: String) =
+        File(builtinRoot, "$bundle/$key.emb.json")
 
     fun hasBuiltin(bundle: String, key: String) = builtinFile(bundle, key).exists() || builtinClip(bundle, key) != null
 
@@ -112,6 +115,7 @@ class VoiceStore(private val context: Context) {
         builtinFile(bundle, key).delete()
         builtinClip(bundle, key)?.delete()
         builtinClipEmbedding(bundle, key).delete()
+        builtinClipEmbeddingMetadata(bundle, key).delete()
         changed()
     }
 
@@ -119,14 +123,51 @@ class VoiceStore(private val context: Context) {
     fun readClip(f: File): Audio =
         if (f.name.endsWith(".wav")) Wav.read(f) else AudioDecoder.decode(context, android.net.Uri.fromFile(f))
 
-    /** Speaker embedding of a clip voice for its model (computed once, then cached). */
-    fun builtinClipPrompt(bundle: String, key: String, engine: PocketTtsEngine): VoicePrompt.Embedding {
+    /**
+     * Speaker embedding of a downloaded clip voice. Persistent reuse is optional and accepted
+     * only when the clip, encoder, conditioning limit and cached tensor all still match.
+     */
+    fun builtinClipPrompt(
+        bundle: String,
+        key: String,
+        engine: PocketTtsEngine,
+        useCache: Boolean = true,
+    ): VoicePrompt.Embedding {
         val cache = builtinClipEmbedding(bundle, key)
-        if (cache.exists()) runCatching { return VoicePrompt.Embedding.load(cache) }
+        val metadataFile = builtinClipEmbeddingMetadata(bundle, key)
         val clip = builtinClip(bundle, key) ?: error("Voice $key is not downloaded for $bundle")
-        val emb = engine.encodeVoice(prepareReference(readClip(clip)))
-        emb.save(cache)
-        return emb
+        val sourceFingerprint = sha256(clip)
+        val encoderId = encoderFingerprint(bundle, engine)
+        if (useCache && cache.isFile && metadataFile.isFile) {
+            val metadata = runCatching {
+                json.decodeFromString(EmbeddingCacheMetadata.serializer(), metadataFile.readText())
+            }.getOrNull()
+            val cached = runCatching { VoicePrompt.Embedding.load(cache) }.getOrNull()
+            if (metadata != null && cached != null &&
+                metadata.bundle == bundle &&
+                metadata.sourceFingerprint == sourceFingerprint &&
+                metadata.encoderFingerprint == encoderId &&
+                metadata.embeddingFrames == cached.frames &&
+                metadata.embeddingFingerprint == sha256(cache) &&
+                cached.dim == engine.config.conditioningDim
+            ) return cached
+        }
+
+        cache.delete()
+        val encoded = engine.encodeVoiceWithInfo(prepareReference(readClip(clip)))
+        val embedding = encoded.embedding
+        if (useCache) embedding.save(cache)
+        val metadata = EmbeddingCacheMetadata(
+            bundle = bundle,
+            sourceFingerprint = sourceFingerprint,
+            encoderFingerprint = encoderId,
+            inputDurationSeconds = encoded.inputDurationSeconds,
+            embeddingFrames = embedding.frames,
+            frameRate = encoded.frameRate,
+            embeddingFingerprint = cache.takeIf { useCache && it.isFile }?.let(::sha256),
+        )
+        metadataFile.writeText(json.encodeToString(EmbeddingCacheMetadata.serializer(), metadata))
+        return embedding
     }
 
     // ------------------------------------------------------------------ custom
@@ -306,7 +347,8 @@ class VoiceStore(private val context: Context) {
         val encoder = listOf("mimi_encoder.onnx", "mimi_encoder_int8.onnx", "mimi_encoder_int4.onnx")
             .map { File(engine.bundleDir, it) }.firstOrNull { it.isFile }
             ?: error("The selected model does not contain a voice encoder.")
-        return "${bundle}:"+sha256(config)+":"+encoder.name+":"+encoder.length()+":"+encoder.lastModified()+":"+engine.options.maxVoiceFrames
+        return "${bundle}:" + sha256(config) + ":" + encoder.name + ":" +
+            sha256(encoder) + ":maxFrames=" + engine.options.maxVoiceFrames
     }
 
     fun embeddingInfo(id: String, bundle: String): EmbeddingCacheMetadata? = runCatching {
@@ -320,10 +362,17 @@ class VoiceStore(private val context: Context) {
             .filter { Catalog.bundle(it) != null }
             .sorted()
 
-    /** Disables persistent reuse by deleting only derived tensors, never source audio. */
-    fun clearEmbeddingCache(bundle: String) {
+    /** Disables persistent reuse by deleting derived tensors, never source or processed WAVs. */
+    fun clearEmbeddingCache(bundle: String, preserveMetadata: Boolean = false) {
         customRoot.listFiles().orEmpty().forEach { directory ->
             File(directory, "emb_${bundle}.safetensors").delete()
+            if (!preserveMetadata) File(directory, "emb_${bundle}.json").delete()
+        }
+        val builtins = File(builtinRoot, bundle)
+        builtins.listFiles().orEmpty().forEach { file ->
+            if (file.name.endsWith(".emb.safetensors") ||
+                (!preserveMetadata && file.name.endsWith(".emb.json"))
+            ) file.delete()
         }
     }
 
@@ -445,6 +494,7 @@ class VoiceStore(private val context: Context) {
                 metadata.sourceFingerprint == sourceFingerprint &&
                 metadata.encoderFingerprint == encoderId &&
                 metadata.embeddingFrames == cached.frames &&
+                metadata.embeddingFingerprint == sha256(f) &&
                 cached.dim == engine.config.conditioningDim
             ) return cached
         }
@@ -464,7 +514,10 @@ class VoiceStore(private val context: Context) {
             frameRate = encoded.frameRate,
         )
         if (useCache) embedding.save(f) else f.delete()
-        metadataFile.writeText(json.encodeToString(EmbeddingCacheMetadata.serializer(), metadata))
+        val cacheMetadata = metadata.copy(
+            embeddingFingerprint = f.takeIf { useCache && it.isFile }?.let(::sha256),
+        )
+        metadataFile.writeText(json.encodeToString(EmbeddingCacheMetadata.serializer(), cacheMetadata))
         return embedding
     }
 
