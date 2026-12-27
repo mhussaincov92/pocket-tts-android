@@ -3,7 +3,7 @@ package dev.pockettts.android.data
 import kotlinx.serialization.Serializable
 
 @Serializable
-enum class ReferenceAudioProfile { ORIGINAL, CLEAN, ENHANCED }
+enum class ReferenceAudioProfile { ORIGINAL, CLEAN, ENHANCED, CUSTOM }
 
 @Serializable
 enum class ReferenceNormalisationMode { PEAK, AVERAGE }
@@ -47,5 +47,6 @@ data class ReferenceAudioOptions(
             normalisationMode = ReferenceNormalisationMode.AVERAGE,
             noiseReductionEnabled = true, enhancementEnabled = true,
         )
+        ReferenceAudioProfile.CUSTOM -> copy(profile = value)
     }
 }
