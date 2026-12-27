@@ -563,7 +563,28 @@ fun VoicesScreen(app: PocketApp, openModels: () -> Unit) {
             onDismissRequest = { deleting = null },
             title = { Text("Delete ${app.voices.displayName("c:$id")}?") },
             text = { Text("The reference recording and its embeddings are removed from this phone. This cannot be undone.") },
-            confirmButton = { TextButton(onClick = { app.engines.forgetVoice("c:$id"); app.voices.deleteCustom(id); deleting = null }) { Text("Delete") } },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        deleting = null
+                        busyKey = "delete-$id"
+                        scope.launch {
+                            try {
+                                withContext(Dispatchers.IO) {
+                                    app.engines.withVoiceMaintenance("c:$id") {
+                                        app.voices.deleteCustom(id)
+                                    }
+                                }
+                                message = "Voice deleted."
+                            } catch (e: Throwable) {
+                                message = "Could not safely delete this voice: ${e.message}"
+                            } finally {
+                                busyKey = null
+                            }
+                        }
+                    },
+                ) { Text("Delete") }
+            },
             dismissButton = { TextButton(onClick = { deleting = null }) { Text("Cancel") } },
         )
     }
