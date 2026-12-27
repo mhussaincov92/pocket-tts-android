@@ -33,7 +33,7 @@ class PocketTtsService : TextToSpeechService() {
             runCatching {
                 val b = bundleFor(loc.isO3Language) ?: app.models.installed().firstOrNull()?.id ?: return@thread
                 val v = app.engines.resolveVoice(b, null) ?: return@thread
-                app.engines.voice(b, v)
+                app.engines.warmVoice(b, v)
             }.onFailure { Log.w(TAG, "warm-up failed", it) }
         }
     }
@@ -121,7 +121,7 @@ class PocketTtsService : TextToSpeechService() {
     private fun warm(bundle: String, voice: String?) {
         if (voice == null) return
         thread(name = "pocket-tts-load", isDaemon = true) {
-            runCatching { app.engines.voice(bundle, voice) }.onFailure { Log.w(TAG, "load failed", it) }
+            runCatching { app.engines.warmVoice(bundle, voice) }.onFailure { Log.w(TAG, "load failed", it) }
         }
     }
 
