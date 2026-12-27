@@ -56,7 +56,7 @@ data class BundleConfig(
     /** Model-specific sampling defaults; null = engine defaults. */
     val eosThreshold: Float? = null,
     val defaultTemperature: Float? = null,
-    val lsdSteps: Int? = null,
+    val lsdSteps: Long? = null,
 ) {
     init {
         require(lsdSteps == null || lsdSteps > 0) {
@@ -104,7 +104,7 @@ data class BundleConfig(
                 appendTerminalPunctuation = o.bool("append_terminal_punctuation") ?: true,
                 eosThreshold = o.double("eos_threshold")?.toFloat(),
                 defaultTemperature = o.double("default_temperature")?.toFloat(),
-                lsdSteps = o.int("lsd_steps"),
+                lsdSteps = o.long("lsd_steps"),
             )
         }
 
@@ -128,6 +128,7 @@ data class BundleConfig(
         private fun JsonObject.prim(k: String): JsonPrimitive? = this[k] as? JsonPrimitive
         private fun JsonObject.str(k: String) = prim(k)?.takeIf { it.isString }?.content
         private fun JsonObject.int(k: String) = prim(k)?.intOrNull
+        private fun JsonObject.long(k: String) = prim(k)?.longOrNull
         private fun JsonObject.double(k: String) = prim(k)?.doubleOrNull
         private fun JsonObject.bool(k: String) = prim(k)?.booleanOrNull
     }
