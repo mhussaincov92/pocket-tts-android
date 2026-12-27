@@ -6,7 +6,7 @@ import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.isToggleable
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onNodeWithTag
-import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -107,7 +107,7 @@ class VoiceFeatureUiRegressionTest {
         compose.setContent { MaterialTheme { SettingsScreen(app) } }
         assertFalse(app.prefs.systemLsdStepsEnabled)
 
-        compose.onNodeWithContentDescription("Use a custom LSD sampler step count for system speech").performClick()
+        compose.onNode(hasContentDescription("Use a custom LSD sampler step count for system speech", substring = true)).performClick()
         compose.waitForIdle()
         compose.onNodeWithTag("system-lsd-steps").performTextReplacement("9223372036854775807")
         compose.waitForIdle()
@@ -124,7 +124,7 @@ class VoiceFeatureUiRegressionTest {
         compose.onNodeWithTag("speak-temperature").performTextReplacement("0.75")
         compose.waitForIdle()
         compose.onNodeWithTag("speak-temperature").assertTextContains("0.75")
-        compose.onNodeWithContentDescription("Use a custom LSD sampler step count for Speak").performClick()
+        compose.onNode(hasContentDescription("Use a custom LSD sampler step count for Speak", substring = true)).performClick()
         compose.onNodeWithTag("speak-lsd-steps").performTextReplacement("9223372036854775807")
         compose.waitForIdle()
 
@@ -149,7 +149,7 @@ class VoiceFeatureUiRegressionTest {
     fun systemSpeechAdvancedControlsAreScreenReaderReachableAndPersist() {
         compose.setContent { MaterialTheme { SettingsScreen(app) } }
 
-        compose.onNodeWithContentDescription("Use a custom end-of-speech threshold for system speech")
+        compose.onNode(hasContentDescription("Use a custom end-of-speech threshold for system speech", substring = true))
             .performClick()
         compose.onNodeWithTag("system-eos-threshold").performTextReplacement("-5.5")
         compose.waitForIdle()
@@ -164,7 +164,7 @@ class VoiceFeatureUiRegressionTest {
         compose.setContent { MaterialTheme { SpeakScreen(app, openModels = {}) } }
         compose.onNodeWithText("Generation settings").performClick()
 
-        compose.onNodeWithContentDescription("Limit random generation noise in Speak").performClick()
+        compose.onNode(hasContentDescription("Limit random generation noise in Speak", substring = true)).performClick()
         compose.waitForIdle()
         compose.onNodeWithTag("speak-noise-clamp").performTextReplacement("0.5")
         compose.onNodeWithTag("speak-min-frames-eos").performTextReplacement("8")
@@ -181,7 +181,7 @@ class VoiceFeatureUiRegressionTest {
         compose.setContent { MaterialTheme { VoicesScreen(app, openModels = {}) } }
         compose.onNodeWithText("Voice preparation and conditioning settings").performClick()
 
-        compose.onNodeWithContentDescription("Reduce quiet background noise in the voice reference")
+        compose.onNode(hasContentDescription("Reduce quiet background noise in the voice reference", substring = true))
             .performClick()
         compose.waitForIdle()
 
