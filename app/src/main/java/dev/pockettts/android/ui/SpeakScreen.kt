@@ -311,6 +311,7 @@ fun SpeakScreen(app: PocketApp, openModels: () -> Unit) {
                 onValueChange = { raw -> if (raw.all { it in '0'..'9' }) { maxBatchText = raw; raw.toIntOrNull()?.takeIf { it > 0 }?.let { vm.update { s -> s.copy(maxChunkFrames = it, firstChunkFrames = minOf(s.firstChunkFrames, it)) } } } },
                 label = { Text("Maximum decoder batch frames") },
                 supportingText = { Text("Larger batches can improve throughput but use more memory and may delay audio delivery. Reducing this value also lowers the first packet if necessary, because the first packet cannot be larger than a batch.") },
+                isError = maxBatchText.toIntOrNull()?.let { it <= 0 } != false,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth().testTag("speak-max-batch-frames"),
