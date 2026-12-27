@@ -1,7 +1,7 @@
 package dev.pockettts.android.tts
 
 import dev.pockettts.android.data.Prefs
-import dev.pockettts.core.SynthesisParams
+import dev.pockettts.core.GenerationSettings
 
 /**
  * Converts the persisted system-TTS preferences into one immutable synthesis request.
@@ -11,7 +11,7 @@ fun systemSynthesisParams(
     prefs: Prefs,
     text: String,
     playbackRate: Float,
-): SynthesisParams = SynthesisParams(
+): GenerationSettings = GenerationSettings(
     temperature = prefs.systemTemperature,
     lsdSteps = prefs.systemLsdSteps.takeIf { prefs.systemLsdStepsEnabled },
     eosThreshold = prefs.systemEosThreshold.takeIf { prefs.systemEosThresholdEnabled },
