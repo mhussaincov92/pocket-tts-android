@@ -183,7 +183,7 @@ testing only. To sign locally with your own key, copy `keystore.properties.examp
 environment.
 
 For GitHub Releases, configure the repository Actions secrets `POCKET_TTS_KEYSTORE_BASE64`,
-`POCKET_TTS_KEYSTORE_PASSWORD`, `POCKET_TTS_KEY_PASSWORD`, and
+`POCKET_TTS_KEYSTORE_PASSWORD`, `POCKET_TTS_KEY_PASSWORD`, `POCKET_TTS_KEY_ALIAS`, and
 `POCKET_TTS_EXPECTED_CERT_SHA256` before creating a release tag. The expected SHA-256 must match
 the certificate for this fork's own release key, not the inherited upstream certificate.
 
