@@ -80,6 +80,11 @@ class SynthesisParamsTest {
         SynthesisParams(playbackRate = Float.NaN)
     }
 
+    @Test(expected = IllegalArgumentException::class)
+    fun firstPacketCannotExceedDecoderBatch() {
+        SynthesisParams(firstChunkFrames = 4, maxChunkFrames = 2)
+    }
+
     @Test
     fun bundleAcceptsMaximumPositiveIntegerAsItsDefault() {
         val config = BundleConfig.parse(
