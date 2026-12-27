@@ -323,23 +323,57 @@ fun VoicesScreen(app: PocketApp, openModels: () -> Unit) {
                     Button(
                         onClick = {
                             val seconds = pendingConditioningSeconds ?: return@Button
-                            app.voiceSettings.setConditioningMaxSeconds(b, seconds)
-                            app.conditioning.clearModelCache(b)
-                            app.engines.release(b)
-                            message = "Conditioning limit saved. The model will use the new limit the next time it loads."
+                            busyKey = "conditioning-limit-$b"
+                            message = "Updating this model's conditioning limit. Speech using this model will stop before its cache is replaced."
+                            scope.launch {
+                                try {
+                                    withContext(Dispatchers.IO) {
+                                        app.engines.withBundleMaintenance(b) {
+                                            app.voiceSettings.setConditioningMaxSeconds(b, seconds)
+                                            app.conditioning.clearModelCache(b)
+                                            app.engines.release(b)
+                                        }
+                                    }
+                                    message = "Conditioning limit saved. The model will use the new limit the next time it loads."
+                                } catch (e: Throwable) {
+                                    message = "Could not update the conditioning limit: ${e.message}"
+                                } finally {
+                                    busyKey = null
+                                }
+                            }
                         },
                         enabled = pendingConditioningSeconds != null &&
-                            pendingConditioningSeconds != app.voiceSettings.conditioningMaxSeconds(b),
+                            pendingConditioningSeconds != app.voiceSettings.conditioningMaxSeconds(b) &&
+                            busyKey == null,
                     ) { Text("Apply conditioning limit") }
                     VoiceSettingsToggle(
                         "Save and reuse speaker embeddings",
                         "When on, the app saves the model-specific voice representation on this phone so it can load faster next time. When off, it rebuilds the representation when needed and does not keep the reusable tensor file.",
                         conditioningCacheEnabled,
                         "Save and reuse speaker embedding cache for this model",
-                    ) {
-                        app.voiceSettings.setConditioningCacheEnabled(b, it)
-                        if (!it) app.conditioning.clearModelCache(b, preserveMetadata = true)
-                        app.engines.release(b)
+                    ) { enabled ->
+                        busyKey = "conditioning-cache-$b"
+                        message = "Updating the model's speaker-embedding cache setting."
+                        scope.launch {
+                            try {
+                                withContext(Dispatchers.IO) {
+                                    app.engines.withBundleMaintenance(b) {
+                                        app.voiceSettings.setConditioningCacheEnabled(b, enabled)
+                                        if (!enabled) app.conditioning.clearModelCache(b, preserveMetadata = true)
+                                        app.engines.release(b)
+                                    }
+                                }
+                                message = if (enabled) {
+                                    "Speaker-embedding caching is enabled for this model."
+                                } else {
+                                    "Speaker-embedding caching is disabled for this model. Saved tensor files for this model were removed."
+                                }
+                            } catch (e: Throwable) {
+                                message = "Could not update speaker-embedding caching: ${e.message}"
+                            } finally {
+                                busyKey = null
+                            }
+                        }
                     }
                     Text(
                         "A speaker embedding belongs to one model. Changing the source recording, processing recipe, model export or conditioning limit makes the old embedding stale and it must be rebuilt. The original voice recording is kept once; reprocessing it changes the prepared reference for every model and removes the old cached embeddings for all models.",
