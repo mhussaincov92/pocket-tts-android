@@ -28,7 +28,7 @@ data class SynthesisParams(
     /** Variance of the sampling noise; the 2026 models were tuned for 0.3. */
     val temperature: Float = 0.3f,
     /** Euler steps of the flow / LSD sampler head; null = the model's default (1 for released models). */
-    val lsdSteps: Int? = null,
+    val lsdSteps: Long? = null,
     /** End-of-speech logit threshold; null = the model's default (-4 for Kyutai's models). */
     val eosThreshold: Float? = null,
     /** Frames generated after the end-of-speech logit fires; null = model/heuristic default. */
@@ -636,9 +636,9 @@ class PocketTtsEngine(val bundleDir: File, val options: EngineOptions = EngineOp
         val maxFrames = min(ceil((ids.size / 3.0 + 2.0) * config.frameRate).toInt(), room)
         val rng = params.seed?.let { Random(it) } ?: Random()
         val std = sqrt(max(0f, params.temperature).toDouble())
-        val lsd = params.lsdSteps ?: config.lsdSteps ?: 1
+        val lsd = params.lsdSteps ?: config.lsdSteps ?: 1L
         val eosThreshold = params.eosThreshold ?: config.eosThreshold ?: -4f
-        val dt = 1f / lsd
+        val dt = 1f / lsd.toFloat()
         val latentDim = config.latentDim
 
         val tokenT = OnnxTensor.createTensor(env, LongBuffer.wrap(LongArray(ids.size) { ids[it].toLong() }), longArrayOf(1, ids.size.toLong()))
@@ -669,7 +669,7 @@ class PocketTtsEngine(val bundleDir: File, val options: EngineOptions = EngineOp
                         params.noiseClamp?.let { c -> v = v.coerceIn(-c, c) }
                         x[i] = v
                     }
-                    for (k in 0 until lsd) {
+                    for (k in 0L until lsd) {
                         // Keep sampler memory constant even when an advanced user requests a
                         // very large step count. Each step still costs one ONNX flow invocation.
                         if (cancel.isCancelled) return
