@@ -185,7 +185,7 @@ class VoiceFeatureUiRegressionTest {
             .performClick()
         compose.waitForIdle()
 
-        assertTrue(app.prefs.referenceProcessingOptions(spec.id).noiseReductionEnabled)
+        assertTrue(app.prefs.referenceProcessingOptions().noiseReductionEnabled)
         compose.onNodeWithText(
             "Uses a lightweight noise gate to turn down very quiet sections. It is not studio-quality noise removal and can soften quiet syllables if set too strongly.",
         ).assertExists()
