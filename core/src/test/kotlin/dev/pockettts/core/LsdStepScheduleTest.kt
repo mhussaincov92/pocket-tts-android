@@ -29,8 +29,8 @@ class LsdStepScheduleTest {
     @Test
     fun maximumPositiveIntDoesNotOverflowTheScheduleArithmetic() {
         val interval = LsdStepSchedule.interval(
-            step = Int.MAX_VALUE - 1,
-            totalSteps = Int.MAX_VALUE,
+            step = Long.MAX_VALUE - 1L,
+            totalSteps = Long.MAX_VALUE,
         )
 
         assertTrue(interval.start.isFinite())
@@ -44,8 +44,8 @@ class LsdStepScheduleTest {
     @Test
     fun extremeStepCountsCanReachFloat32ResolutionLimit() {
         val interval = LsdStepSchedule.interval(
-            step = Int.MAX_VALUE / 2,
-            totalSteps = Int.MAX_VALUE,
+            step = Long.MAX_VALUE / 2L,
+            totalSteps = Long.MAX_VALUE,
         )
 
         // Around 0.5, the step delta is smaller than half a Float32 ULP, so both
