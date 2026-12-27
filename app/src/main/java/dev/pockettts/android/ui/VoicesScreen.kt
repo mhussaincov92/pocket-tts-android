@@ -316,7 +316,7 @@ fun VoicesScreen(app: PocketApp, openModels: () -> Unit) {
                         onClick = {
                             val seconds = pendingConditioningSeconds ?: return@Button
                             app.voiceSettings.setConditioningMaxSeconds(b, seconds)
-                            app.voices.clearEmbeddingCache(b)
+                            app.conditioning.clearModelCache(b)
                             app.engines.release(b)
                             message = "Conditioning limit saved. The model will use the new limit the next time it loads."
                         },
@@ -330,7 +330,7 @@ fun VoicesScreen(app: PocketApp, openModels: () -> Unit) {
                         "Save and reuse speaker embedding cache for this model",
                     ) {
                         app.voiceSettings.setConditioningCacheEnabled(b, it)
-                        if (!it) app.voices.clearEmbeddingCache(b, preserveMetadata = true)
+                        if (!it) app.conditioning.clearModelCache(b, preserveMetadata = true)
                         app.engines.release(b)
                     }
                     Text(
@@ -390,7 +390,7 @@ fun VoicesScreen(app: PocketApp, openModels: () -> Unit) {
                             )
                         }
                         if (spec.canClone) {
-                            val savedModels = app.voices.cachedEmbeddingBundles(m.id)
+                            val savedModels = app.conditioning.cachedModelIds(m.id)
                                 .map { modelId -> Catalog.bundle(modelId)?.title ?: modelId }
                             if (savedModels.isNotEmpty()) {
                                 Text(
@@ -398,16 +398,16 @@ fun VoicesScreen(app: PocketApp, openModels: () -> Unit) {
                                     style = MaterialTheme.typography.bodySmall,
                                 )
                             }
-                            val info = app.voices.embeddingInfo(m.id, b)
+                            val info = app.conditioning.info(m.id, b)
                             if (info != null) {
                                 Text(
                                     "Last conditioning for ${spec.title}: ${info.embeddingFrames} frames, %.1f seconds used".format(info.inputDurationSeconds) +
-                                        if (b in app.voices.cachedEmbeddingBundles(m.id)) " · saved on this phone" else " · not saved to disk",
+                                        if (b in app.conditioning.cachedModelIds(m.id)) " · saved on this phone" else " · not saved to disk",
                                     style = MaterialTheme.typography.bodySmall,
                                 )
                             } else {
                                 Text(
-                                    if (b in app.voices.cachedEmbeddingBundles(m.id)) "Saved embedding for ${spec.title} will be checked and rebuilt if its source or model has changed."
+                                    if (b in app.conditioning.cachedModelIds(m.id)) "Saved embedding for ${spec.title} will be checked and rebuilt if its source or model has changed."
                                     else "No reusable embedding for ${spec.title} yet; it will be built when this voice is first used.",
                                     style = MaterialTheme.typography.bodySmall,
                                 )
@@ -480,7 +480,7 @@ fun VoicesScreen(app: PocketApp, openModels: () -> Unit) {
                                     scope.launch {
                                         try {
                                             withContext(Dispatchers.IO) { app.engines.recondition(b, id) }
-                                            val info = app.voices.embeddingInfo(m.id, b)
+                                            val info = app.conditioning.info(m.id, b)
                                             message = if (info != null)
                                                 "Rebuilt for ${spec.title}: ${info.embeddingFrames} frames from %.1f seconds of audio.".format(info.inputDurationSeconds)
                                             else "Speaker embedding rebuilt for ${b}."
@@ -505,7 +505,7 @@ fun VoicesScreen(app: PocketApp, openModels: () -> Unit) {
                                         try {
                                             val result = withContext(Dispatchers.IO) {
                                                 app.engines.withVoiceMaintenance(id) {
-                                                    app.voices.reprocessCustomVoice(m.id, processingOptions)
+                                                    app.conditioning.reprocessFromOriginal(m.id, processingOptions)
                                                 }
                                             }
                                             message = "Reference reprocessed. ${"%.1f".format(result.retainedDurationSeconds)} seconds retained. Old embeddings for every model were removed and will be rebuilt when each model next needs this voice."
