@@ -24,7 +24,7 @@ import java.io.File
 data class SpeakUi(
     val text: String = "",
     val temperature: Float = 0.3f,
-    val lsdSteps: Int = 1,
+    val lsdSteps: Long = 1L,
     val customLsdSteps: Boolean = false,
     val speed: Float = 1f,
     val pitch: Float = 1f,
