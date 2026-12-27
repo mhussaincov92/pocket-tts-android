@@ -305,8 +305,20 @@ private fun ReviewPane(app: PocketApp, lab: VoiceLab, draft: VoiceDraft, consent
     SectionCard {
         Text("New voice ready", style = MaterialTheme.typography.titleMedium)
         Text(
-            "${draft.embedding.frames} frames from %.1f s of processed reference audio. Original decoded source: %.1f s. · ${draft.note}"
-                .format(draft.reference.durationSec, draft.originalRecording.durationSec),
+            "Model %s: %d embedding frames from %.1f seconds actually sent to the encoder. The source recording is %.1f seconds and the prepared reference is %.1f seconds. Conditioning limit: %d frames. %s"
+                .format(
+                    draft.conditioningInfo.bundle,
+                    draft.conditioningInfo.embeddingFrames,
+                    draft.conditioningInfo.inputDurationSeconds,
+                    draft.originalRecording.durationSec,
+                    draft.reference.durationSec,
+                    draft.conditioningInfo.conditioningLimitFrames,
+                    draft.note,
+                ),
+            style = MaterialTheme.typography.bodySmall,
+        )
+        Text(
+            "The original recording is kept unchanged after Android decodes it. The prepared reference is the cleaned copy used by the voice model. The encoder may use less than the full prepared reference when its conditioning limit is lower.",
             style = MaterialTheme.typography.bodySmall,
         )
     }
@@ -321,10 +333,12 @@ private fun ReviewPane(app: PocketApp, lab: VoiceLab, draft: VoiceDraft, consent
             }
         }) { Text(if (speaking) "Stop" else "Preview") }
     }
+    Text("Listen to the original decoded recording before Pocket TTS cleanup.", style = MaterialTheme.typography.bodySmall)
     OutlinedButton(
         onClick = { scope.launch(Dispatchers.Default) { PcmPlayer.playBlocking(draft.originalRecording) } },
         modifier = Modifier.fillMaxWidth(),
     ) { Text("Play original recording") }
+    Text("Listen to the prepared copy that is used when the model learns this voice.", style = MaterialTheme.typography.bodySmall)
     OutlinedButton(
         onClick = { scope.launch(Dispatchers.Default) { PcmPlayer.playBlocking(draft.reference) } },
         modifier = Modifier.fillMaxWidth(),
