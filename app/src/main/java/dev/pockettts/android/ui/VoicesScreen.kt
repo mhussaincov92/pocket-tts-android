@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
@@ -56,13 +57,15 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
 import dev.pockettts.android.PocketApp
 import dev.pockettts.android.data.Catalog
 import dev.pockettts.android.data.ReferenceAudioOptions
 import dev.pockettts.android.data.ReferenceAudioProfile
-import dev.pockettts.android.data.BundleConfig
+import dev.pockettts.core.BundleConfig
+import dev.pockettts.android.data.ReferenceNormalisationMode
 import dev.pockettts.core.PocketTtsEngine
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -238,8 +241,8 @@ fun VoicesScreen(app: PocketApp, openModels: () -> Unit) {
                     if (processingOptions.normalise) {
                         TextButton(onClick = {
                             val next = if (processingOptions.normalisationMode.name == "PEAK")
-                                dev.pockettts.android.data.ReferenceNormalisationMode.AVERAGE
-                            else dev.pockettts.android.data.ReferenceNormalisationMode.PEAK
+                                ReferenceNormalisationMode.AVERAGE
+                            else ReferenceNormalisationMode.PEAK
                             app.prefs.setReferenceProcessingOptions(b, processingOptions.copy(normalisationMode = next))
                         }) {
                             Text("Level matching: ${processingOptions.normalisationMode.name.lowercase().replaceFirstChar { it.uppercase() }}")
