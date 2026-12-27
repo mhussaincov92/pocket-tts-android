@@ -27,7 +27,7 @@ class LsdStepScheduleTest {
     }
 
     @Test
-    fun maximumPositiveIntDoesNotOverflowTheScheduleArithmetic() {
+    fun maximumPositiveLongDoesNotOverflowTheScheduleArithmetic() {
         val interval = LsdStepSchedule.interval(
             step = Long.MAX_VALUE - 1L,
             totalSteps = Long.MAX_VALUE,
