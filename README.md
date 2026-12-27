@@ -38,7 +38,7 @@ An unofficial, fully on-device Android port of [Kyutai's Pocket TTS](https://git
       aligned and interpolated.
     * Star a voice to make it the system default for that language.
     * Hide built-in preset voices from the app and Android's advertised TTS voice list; the engine keeps an internal fallback.
-    * Export a **Pocket Voice backup** and import it later. New voices retain the decoded source recording separately from the processed reference WAV; backups carry both when the source is available, plus voice details and cached model-specific speaker-embedding `.safetensors` files. Imported media is decoded to mono audio by Android before the app processes it. Older saved voices and version-1 backups only have the processed reference, so they are not labelled as having an untouched source recording.
+    * Export a **Pocket Voice backup** and import it later. Version-3 backups retain the decoded source recording and processed reference when available, plus voice details, model-specific speaker-embedding files and verified cache-identity metadata. Version-1 and version-2 backups remain importable; older cached embeddings without identity metadata are rebuilt safely on first use. Imported media is decoded to mono audio by Android before the app processes it. Older saved voices and legacy backups only have the processed reference, so they are not labelled as having an untouched source recording.
       These are this Android app's encoder embeddings; they are not interchangeable with the full transformer-state files produced by Kyutai's Python `pocket-tts export-voice` command.
   * **Models**: download or delete language models. See the table below.
   * **Settings**: system speech-generation temperature, custom sampler and stopping controls,
