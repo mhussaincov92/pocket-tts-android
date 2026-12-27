@@ -97,7 +97,7 @@ fun SettingsScreen(app: PocketApp) {
 
         SectionTitle("Speech generation")
         SectionCard {
-            var temperatureText by remember(prefsRev) { mutableStateOf(app.prefs.systemTemperature.toString()) }
+            var temperatureText by remember { mutableStateOf(app.prefs.systemTemperature.toString()) }
             val parsedTemperature = temperatureText.toFloatOrNull()
             OutlinedTextField(
                 value = temperatureText,
@@ -127,7 +127,7 @@ fun SettingsScreen(app: PocketApp) {
                 )
             }
             if (customLsdEnabled) {
-                var lsdText by remember(prefsRev) { mutableStateOf(app.prefs.systemLsdSteps.toString()) }
+                var lsdText by remember { mutableStateOf(app.prefs.systemLsdSteps.toString()) }
                 val parsedSteps = lsdText.toIntOrNull()
                 OutlinedTextField(
                     value = lsdText,
