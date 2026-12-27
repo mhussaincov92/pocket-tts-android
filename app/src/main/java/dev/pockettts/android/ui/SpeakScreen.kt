@@ -210,14 +210,13 @@ fun SpeakScreen(app: PocketApp, openModels: () -> Unit) {
                 { v -> vm.update { it.copy(firstChunkFrames = v.roundToInt()) } }, steps = 6,
                 help = "Smaller starts playback sooner; larger is more robust on slow phones.")
 
-            var customEosEnabled = ui.eosThresholdEnabled
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text("Custom end-of-speech threshold")
                     Text("Controls how readily the model decides it has finished a sentence. Unusual values can cut off words or leave extra silence. Off keeps the model default.", style = MaterialTheme.typography.bodySmall)
                 }
                 Switch(
-                    checked = customEosEnabled,
+                    checked = ui.eosThresholdEnabled,
                     onCheckedChange = { vm.update { it.copy(eosThresholdEnabled = it) } },
                     modifier = Modifier.semantics { contentDescription = "Use a custom end-of-speech threshold in Speak" },
                 )
@@ -310,9 +309,18 @@ fun SpeakScreen(app: PocketApp, openModels: () -> Unit) {
                 modifier = Modifier.fillMaxWidth().testTag("speak-max-batch-frames"),
             )
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("Fixed seed (${ui.seed})", modifier = Modifier.weight(1f))
+                Column(Modifier.weight(1f)) {
+                    Text("Fixed seed (${ui.seed})")
+                    Text("Keeps the random starting point the same so the same text and settings can produce repeatable speech. Turn it off for more variation.", style = MaterialTheme.typography.bodySmall)
+                }
                 TextButton(onClick = { vm.update { it.copy(seed = (0L..99999L).random()) } }, enabled = ui.fixedSeed) { Text("Reroll") }
-                Switch(checked = ui.fixedSeed, onCheckedChange = { c -> vm.update { it.copy(fixedSeed = c) } })
+                Switch(
+                    checked = ui.fixedSeed,
+                    onCheckedChange = { enabled -> vm.update { it.copy(fixedSeed = enabled) } },
+                    modifier = Modifier.semantics {
+                        contentDescription = "Use a fixed random seed for repeatable speech"
+                    },
+                )
             }
             TextButton(onClick = {
                 vm.update { SpeakUi(text = it.text) }
