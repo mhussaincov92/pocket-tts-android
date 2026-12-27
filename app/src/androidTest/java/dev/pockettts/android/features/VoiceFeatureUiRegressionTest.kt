@@ -7,7 +7,9 @@ import androidx.compose.ui.test.assertExists
 import androidx.compose.ui.test.isToggleable
 import androidx.compose.ui.test.onAllNodes
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -18,6 +20,7 @@ import dev.pockettts.android.ui.SettingsScreen
 import dev.pockettts.android.ui.VoicesScreen
 import dev.pockettts.core.Audio
 import org.junit.After
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -86,6 +89,19 @@ class VoiceFeatureUiRegressionTest {
         compose.onNodeWithText(
             "Built-in voices are hidden. Pocket TTS can still use an internal fallback until you add a custom voice.",
         ).assertExists()
+    }
+
+    @Test
+    fun settingsAcceptsLargeCustomSamplerStepCount() {
+        compose.setContent { MaterialTheme { SettingsScreen(app) } }
+
+        compose.onNodeWithTag("system-lsd-override").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithTag("system-lsd-steps").performTextReplacement("256")
+        compose.waitForIdle()
+
+        assertTrue(app.prefs.systemLsdStepsEnabled)
+        assertEquals(256, app.prefs.systemLsdSteps)
     }
 
     @Test
