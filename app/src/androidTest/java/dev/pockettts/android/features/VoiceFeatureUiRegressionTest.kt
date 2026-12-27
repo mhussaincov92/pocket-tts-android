@@ -94,6 +94,7 @@ class VoiceFeatureUiRegressionTest {
     @Test
     fun settingsAcceptsLargeCustomSamplerStepCount() {
         compose.setContent { MaterialTheme { SettingsScreen(app) } }
+        assertFalse(app.prefs.systemLsdStepsEnabled)
 
         compose.onNodeWithTag("system-lsd-override").performClick()
         compose.waitForIdle()
