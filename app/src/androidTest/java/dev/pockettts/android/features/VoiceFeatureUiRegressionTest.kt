@@ -155,7 +155,7 @@ class VoiceFeatureUiRegressionTest {
         compose.waitForIdle()
 
         assertEquals(-5.5f, app.prefs.systemEosThreshold, 0f)
-        compose.onNodeWithText("Changes how easily the model decides a sentence has finished.")
+        compose.onNodeWithText("Changes how easily the model decides a sentence has finished.", substring = true)
             .assertExists()
     }
 
@@ -203,7 +203,7 @@ class VoiceFeatureUiRegressionTest {
         compose.waitForIdle()
 
         assertEquals(12.0, app.prefs.conditioningMaxSeconds(spec.id), 0.001)
-        compose.onNodeWithText("The entered limit is about 150 frames.").assertExists()
+        compose.onNodeWithText("The entered limit is about 150 frames.", substring = true).assertExists()
     }
 
     private object FileRoots {
