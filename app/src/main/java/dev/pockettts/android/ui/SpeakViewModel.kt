@@ -85,9 +85,8 @@ class SpeakViewModel(app: Application) : AndroidViewModel(app) {
             try {
                 val eng = pocket.engines.engine(bundle)
                 ui.update { it.copy(phase = "Preparing voice…", chunks = eng.planChunks(text, params(s)).map { c -> c.text }) }
-                pocket.engines.voice(bundle, voiceId)
                 if (t.isCancelled) return@launch
-                ui.update { it.copy(phase = "Speaking…") }
+                ui.update { it.copy(phase = "Preparing voice and starting speech…") }
                 p = PcmPlayer().also { player = it }
                 val proc = SpeechRateProcessor(24000).apply { speed = s.speed; pitch = s.pitch }
                 val stats = pocket.engines.synthesize(bundle, voiceId, text, params(s), t) { pcm ->
