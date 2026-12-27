@@ -537,7 +537,7 @@ private fun VoiceSettingsToggle(
         Switch(
             checked = checked,
             onCheckedChange = onCheckedChange,
-            modifier = Modifier.semantics { contentDescription = "$"+"{accessibleName}. $"+"{explanation}" },
+            modifier = Modifier.semantics { contentDescription = "${accessibleName}. ${explanation}" },
         )
     }
 }
