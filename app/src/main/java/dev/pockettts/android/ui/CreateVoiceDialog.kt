@@ -329,7 +329,6 @@ private fun ReviewPane(app: PocketApp, lab: VoiceLab, draft: VoiceDraft, consent
         onClick = { scope.launch(Dispatchers.Default) { PcmPlayer.playBlocking(draft.reference) } },
         modifier = Modifier.fillMaxWidth(),
     ) { Text("Play processed reference") }
-    }
     OutlinedTextField(name, { name = it }, label = { Text("Name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Button(onClick = { token?.cancel(); lab.save(draft, name, consent); onSaved() }, enabled = name.isNotBlank()) { Text("Save voice") }
