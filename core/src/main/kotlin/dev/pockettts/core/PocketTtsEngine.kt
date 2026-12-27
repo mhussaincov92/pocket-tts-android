@@ -52,7 +52,7 @@ data class SynthesisParams(
         require(temperature.isFinite() && temperature >= 0f) {
             "Temperature must be a finite, non-negative number."
         }
-        require(lsdSteps == null || lsdSteps > 0) {
+        require(lsdSteps == null || lsdSteps > 0L) {
             "LSD steps must be a positive integer when specified."
         }
         require(noiseClamp == null || noiseClamp.isFinite() && noiseClamp >= 0f) {
