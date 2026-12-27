@@ -6,6 +6,7 @@ import dev.pockettts.android.data.ModelStore
 import dev.pockettts.android.data.Prefs
 import dev.pockettts.android.data.VoiceStore
 import dev.pockettts.android.data.VoiceSettingsRepository
+import dev.pockettts.android.data.VoiceConditioningManager
 import dev.pockettts.core.BundleConfig
 import dev.pockettts.core.EngineOptions
 import dev.pockettts.core.PocketTtsEngine
@@ -28,6 +29,7 @@ class EngineManager(
     private val voices: VoiceStore,
     private val prefs: Prefs,
     private val voiceSettings: VoiceSettingsRepository = prefs,
+    private val conditioning: VoiceConditioningManager = VoiceConditioningManager(voices),
 ) {
     private class Loaded(val engine: PocketTtsEngine) {
         val voices = object : LinkedHashMap<String, PocketTtsEngine.ConditionedVoice>(4, 0.75f, true) {
@@ -162,7 +164,7 @@ class EngineManager(
                     val f = voices.builtinFile(bundle, key)
                     when {
                         f.exists() -> VoicePrompt.State.load(f)
-                        voices.builtinClip(bundle, key) != null -> voices.builtinClipPrompt(
+                        voices.builtinClip(bundle, key) != null -> conditioning.builtinClipEmbedding(
                             bundle, key, eng,
                             useCache = voiceSettings.conditioningCacheEnabled(bundle),
                         )
