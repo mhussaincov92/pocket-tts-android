@@ -105,7 +105,7 @@ class VoiceFeatureRegressionTest {
         assertEquals(2, entries.size)
         val manifest = String(entries.getValue("manifest.json"), Charsets.UTF_8)
         assertTrue(manifest.contains("\"format\": \"pocket-tts-voice\""))
-        assertTrue(manifest.contains("\"version\": 2"))
+        assertTrue(manifest.contains("\"version\": 3"))
         assertFalse(manifest.contains("\"hasOriginalRecording\": true"))
         assertTrue(String(entries.getValue("reference.wav"), Charsets.US_ASCII).startsWith("RIFF"))
     }
@@ -133,7 +133,7 @@ class VoiceFeatureRegressionTest {
         val entries = archiveEntries(archive)
         assertTrue(entries.contains("original.wav"))
         val manifest = String(entries.getValue("manifest.json"), Charsets.UTF_8)
-        assertTrue(manifest.contains("\"version\": 2"))
+        assertTrue(manifest.contains("\"version\": 3"))
         assertTrue(manifest.contains("\"hasOriginalRecording\": true"))
 
         val importedId = voices.importCustom(ByteArrayInputStream(archive))
@@ -142,6 +142,47 @@ class VoiceFeatureRegressionTest {
         assertEquals(1.0, importedSource!!.durationSec, 0.001)
         assertEquals(0.12f, importedSource.samples[0], 0.0001f)
         assertEquals(0.45f, voices.referenceAudio(importedId).samples[0], 0.0001f)
+    }
+
+    @Test
+    fun versionThreeBackupPreservesVerifiedEmbeddingMetadata() {
+        val bundle = Catalog.bundles.first { it.canClone }.id
+        val embedding = VoicePrompt.Embedding(
+            3, 4, floatArrayOf(
+                0.1f, 0.2f, 0.3f, 0.4f,
+                0.5f, 0.6f, 0.7f, 0.8f,
+                0.9f, 1.0f, 1.1f, 1.2f,
+            ),
+        )
+        val info = VoiceConditioningInfo(
+            bundle = bundle,
+            inputDurationSeconds = 1.5,
+            embeddingFrames = 3,
+            frameRate = 12.5,
+            conditioningLimitFrames = 200,
+            encoderFingerprint = "fixture-encoder-fingerprint",
+        )
+        val sourceId = voices.createCustom(
+            name = "Cache metadata fixture",
+            origin = VoiceOrigin.RECORDED,
+            note = "Verified model cache metadata",
+            reference = syntheticAudio(1.5),
+            consent = true,
+            bundle = bundle,
+            embedding = embedding,
+            conditioningInfo = info,
+        )
+
+        val entries = archiveEntries(export(sourceId))
+        assertTrue(entries.contains("embeddings/$bundle.safetensors"))
+        assertTrue(entries.contains("embeddings/$bundle.json"))
+
+        val importedId = voices.importCustom(ByteArrayInputStream(export(sourceId)))
+        val importedInfo = voices.embeddingInfo(importedId, bundle)
+        assertNotNull(importedInfo)
+        assertEquals("fixture-encoder-fingerprint", importedInfo!!.encoderFingerprint)
+        assertEquals(3, importedInfo.embeddingFrames)
+        assertTrue(voices.cachedEmbeddingBundles(importedId).contains(bundle))
     }
 
     @Test
