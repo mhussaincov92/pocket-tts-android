@@ -187,7 +187,7 @@ fun VoicesScreen(app: PocketApp, openModels: () -> Unit) {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                     Text("Voice preparation", style = MaterialTheme.typography.titleSmall)
                     Text(
-                        "These choices are shared by all models because a saved voice has one prepared reference recording. They are used when making or reprocessing a voice. Your original recording is kept separately. The app always converts audio to the mono 24 kHz format required by the model.",
+                        "These choices are shared by all models because a saved voice has one prepared reference recording. They are used for new voices. Changing them does not alter a voice already saved: choose Reprocess from preserved original recording on that voice to make a new prepared copy. Your original recording is kept separately. The app always converts audio to the mono 24 kHz format required by the model.",
                         style = MaterialTheme.typography.bodySmall,
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -390,6 +390,14 @@ fun VoicesScreen(app: PocketApp, openModels: () -> Unit) {
                             )
                         }
                         if (spec.canClone) {
+                            val savedModels = app.voices.cachedEmbeddingBundles(m.id)
+                                .map { modelId -> Catalog.bundle(modelId)?.title ?: modelId }
+                            if (savedModels.isNotEmpty()) {
+                                Text(
+                                    "Saved model-specific embeddings: ${savedModels.joinToString(", ")}.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                )
+                            }
                             val info = app.voices.embeddingInfo(m.id, b)
                             if (info != null) {
                                 Text(
