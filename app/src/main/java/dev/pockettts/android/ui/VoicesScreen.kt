@@ -63,6 +63,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
 import dev.pockettts.android.PocketApp
+import dev.pockettts.android.audio.PcmPlayer
 import dev.pockettts.android.data.Catalog
 import dev.pockettts.android.data.ReferenceAudioProfile
 import dev.pockettts.core.BundleConfig
@@ -383,14 +384,14 @@ fun VoicesScreen(app: PocketApp, openModels: () -> Unit) {
                         }
                         if (info != null) {
                             Text(
-                                "Last conditioning for $b: ${info.embeddingFrames} frames, %.1f seconds used".format(info.inputDurationSeconds) +
+                                "Last conditioning for ${spec.title}: ${info.embeddingFrames} frames, %.1f seconds used".format(info.inputDurationSeconds) +
                                     if (b in app.voices.cachedEmbeddingBundles(m.id)) " · saved on this phone" else " · not saved to disk",
                                 style = MaterialTheme.typography.bodySmall,
                             )
                         } else {
                             Text(
-                                if (b in app.voices.cachedEmbeddingBundles(m.id)) "Saved embedding for $b will be checked and rebuilt if its source or model has changed."
-                                else "No reusable embedding for $b yet; it will be built when this voice is first used.",
+                                if (b in app.voices.cachedEmbeddingBundles(m.id)) "Saved embedding for ${spec.title} will be checked and rebuilt if its source or model has changed."
+                                else "No reusable embedding for ${spec.title} yet; it will be built when this voice is first used.",
                                 style = MaterialTheme.typography.bodySmall,
                             )
                         }
@@ -412,7 +413,43 @@ fun VoicesScreen(app: PocketApp, openModels: () -> Unit) {
                                 exportBackup.launch("$safeName.pocketvoice")
                             })
                             DropdownMenuItem(
-                                text = { Text("Rebuild speaker embedding") },
+                                text = {
+                                    Column {
+                                        Text("Play original recording")
+                                        Text("Hear the decoded source before Pocket TTS reference processing.", style = MaterialTheme.typography.bodySmall)
+                                    }
+                                },
+                                enabled = app.voices.originalRecordingFile(m.id).isFile,
+                                onClick = {
+                                    menu = false
+                                    scope.launch(Dispatchers.Default) {
+                                        runCatching { app.voices.originalRecordingAudio(m.id)?.let { PcmPlayer.playBlocking(it) } }
+                                            .onFailure { message = "Original preview failed: ${it.message}" }
+                                    }
+                                },
+                            )
+                            DropdownMenuItem(
+                                text = {
+                                    Column {
+                                        Text("Play processed reference")
+                                        Text("Hear the prepared copy used to build this model's speaker embedding.", style = MaterialTheme.typography.bodySmall)
+                                    }
+                                },
+                                onClick = {
+                                    menu = false
+                                    scope.launch(Dispatchers.Default) {
+                                        runCatching { PcmPlayer.playBlocking(app.voices.referenceAudio(m.id)) }
+                                            .onFailure { message = "Reference preview failed: ${it.message}" }
+                                    }
+                                },
+                            )
+                            DropdownMenuItem(
+                                text = {
+                                    Column {
+                                        Text("Rebuild speaker embedding")
+                                        Text("Recreates the speaker representation for ${spec.title} and refreshes the in-memory copy used during speech.", style = MaterialTheme.typography.bodySmall)
+                                    }
+                                },
                                 enabled = spec.canClone,
                                 onClick = {
                                     menu = false
@@ -422,7 +459,7 @@ fun VoicesScreen(app: PocketApp, openModels: () -> Unit) {
                                             withContext(Dispatchers.IO) { app.engines.recondition(b, id) }
                                             val info = app.voices.embeddingInfo(m.id, b)
                                             message = if (info != null)
-                                                "Rebuilt for ${b}: ${info.embeddingFrames} frames from %.1f seconds of audio.".format(info.inputDurationSeconds)
+                                                "Rebuilt for ${spec.title}: ${info.embeddingFrames} frames from %.1f seconds of audio.".format(info.inputDurationSeconds)
                                             else "Speaker embedding rebuilt for ${b}."
                                         } catch (e: Throwable) {
                                             message = "Rebuild failed: ${e.message}"
@@ -431,7 +468,12 @@ fun VoicesScreen(app: PocketApp, openModels: () -> Unit) {
                                 },
                             )
                             DropdownMenuItem(
-                                text = { Text("Reprocess from preserved original recording") },
+                                text = {
+                                    Column {
+                                        Text("Reprocess from preserved original recording")
+                                        Text("Applies the current cleanup settings to a new copy, keeps the original unchanged, and removes stale model embeddings.", style = MaterialTheme.typography.bodySmall)
+                                    }
+                                },
                                 enabled = app.voices.originalRecordingFile(m.id).isFile,
                                 onClick = {
                                     menu = false
