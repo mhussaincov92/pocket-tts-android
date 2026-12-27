@@ -3,6 +3,7 @@ name: Voice feature regression tests
 on:
   pull_request:
     branches: [main]
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - "app/src/main/java/dev/pockettts/android/data/VoiceStore.kt"
       - "app/src/main/java/dev/pockettts/android/data/Prefs.kt"
