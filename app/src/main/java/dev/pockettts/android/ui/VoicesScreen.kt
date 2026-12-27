@@ -289,6 +289,7 @@ fun VoicesScreen(app: PocketApp, openModels: () -> Unit) {
                     }
 
                     HorizontalDivider()
+                    if (spec.canClone) {
                     Text("Voice conditioning", style = MaterialTheme.typography.titleSmall)
                     var conditioningSecondsText by remember(b) {
                         mutableStateOf(app.prefs.conditioningMaxSeconds(b).toString())
@@ -336,6 +337,12 @@ fun VoicesScreen(app: PocketApp, openModels: () -> Unit) {
                         "A speaker embedding belongs to one model. Changing the source recording, processing recipe, model export or conditioning limit makes the old embedding stale and it must be rebuilt. The original voice recording is kept once; reprocessing it changes the prepared reference for every model and removes the old cached embeddings for all models.",
                         style = MaterialTheme.typography.bodySmall,
                     )
+                    } else {
+                        Text(
+                            "This model does not include a voice encoder, so it cannot create or condition cloned voices. Reference preparation preferences above are shared and will be ready when you switch to a model that supports voice cloning.",
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
                 }
             }
             if (spec.canClone) {
