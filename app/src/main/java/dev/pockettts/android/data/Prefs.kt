@@ -50,11 +50,11 @@ class Prefs(context: Context) {
         set(v) { sp.edit { putBoolean("sys_lsd_enabled", v) }; bump() }
 
     /** Positive sampler-step count. No app-imposed ceiling; limited by the Int representation. */
-    var systemLsdSteps: Int
-        get() = sp.getInt("sys_lsd_steps", 1)
+    var systemLsdSteps: Long
+        get() = sp.getLong("sys_lsd_steps", 1L)
         set(v) {
-            require(v > 0) { "LSD steps must be a positive integer" }
-            sp.edit { putInt("sys_lsd_steps", v) }
+            require(v > 0L) { "LSD steps must be a positive integer" }
+            sp.edit { putLong("sys_lsd_steps", v) }
             bump()
         }
 
