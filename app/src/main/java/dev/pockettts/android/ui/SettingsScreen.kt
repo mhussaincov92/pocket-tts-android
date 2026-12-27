@@ -308,9 +308,9 @@ fun SettingsScreen(app: PocketApp) {
             var firstPacketText by remember { mutableStateOf(app.prefs.systemFirstChunkFrames.toString()) }
             OutlinedTextField(
                 value = firstPacketText,
-                onValueChange = { raw -> if (raw.all { it in '0'..'9' }) { firstPacketText = raw; raw.toIntOrNull()?.takeIf { it > 0 }?.let { app.prefs.systemFirstChunkFrames = it } } },
+                onValueChange = { raw -> if (raw.all { it in '0'..'9' }) { firstPacketText = raw; raw.toIntOrNull()?.takeIf { it > 0 && it <= app.prefs.systemMaxChunkFrames }?.let { app.prefs.systemFirstChunkFrames = it } } },
                 label = { Text("First audio packet frames") },
-                supportingText = { Text("Smaller values can make TalkBack start speaking sooner. Larger values wait longer but may reduce interruptions on slower phones.") },
+                supportingText = { Text("Smaller values can make TalkBack start speaking sooner. Larger values wait longer but may reduce interruptions on slower phones. This number cannot exceed the maximum decoder batch.") },
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth().testTag("system-first-packet"),
@@ -319,9 +319,9 @@ fun SettingsScreen(app: PocketApp) {
             var maxBatchText by remember { mutableStateOf(app.prefs.systemMaxChunkFrames.toString()) }
             OutlinedTextField(
                 value = maxBatchText,
-                onValueChange = { raw -> if (raw.all { it in '0'..'9' }) { maxBatchText = raw; raw.toIntOrNull()?.takeIf { it > 0 }?.let { app.prefs.systemMaxChunkFrames = it } } },
+                onValueChange = { raw -> if (raw.all { it in '0'..'9' }) { maxBatchText = raw; raw.toIntOrNull()?.takeIf { it > 0 && it >= app.prefs.systemFirstChunkFrames }?.let { app.prefs.systemMaxChunkFrames = it } } },
                 label = { Text("Maximum decoder batch frames") },
-                supportingText = { Text("Larger batches can improve throughput but use more memory and may delay the next audio packet. Keep the default unless you are experimenting.") },
+                supportingText = { Text("Larger batches can improve throughput but use more memory and may delay the next audio packet. This number must be at least as large as the first audio packet.") },
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth().testTag("system-max-batch-frames"),
