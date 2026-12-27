@@ -14,6 +14,18 @@ class Prefs(context: Context) {
 
     private fun bump() { _changes.value++ }
 
+    /**
+     * Reads the widened LSD preference without breaking installs that stored the earlier Int
+     * representation. The first read migrates that value to a Long in place.
+     */
+    private fun getLongPreference(key: String, default: Long): Long = try {
+        sp.getLong(key, default)
+    } catch (_: ClassCastException) {
+        sp.getInt(key, default.toInt()).toLong().also { migrated ->
+            sp.edit { putLong(key, migrated) }
+        }
+    }
+
     /** Model used for a language (ISO 639 code, e.g. "en") by the system engine. */
     fun bundleForLanguage(lang: String): String? = sp.getString("bundle_$lang", null)
     fun setBundleForLanguage(lang: String, bundle: String) { sp.edit { putString("bundle_$lang", bundle) }; bump() }
@@ -43,6 +55,20 @@ class Prefs(context: Context) {
     var systemTemperature: Float
         get() = sp.getFloat("sys_temp", 0.3f)
         set(v) { sp.edit { putFloat("sys_temp", v) }; bump() }
+
+    /** Whether the user explicitly overrides the selected model's LSD sampler default. */
+    var systemLsdStepsEnabled: Boolean
+        get() = sp.getBoolean("sys_lsd_enabled", false)
+        set(v) { sp.edit { putBoolean("sys_lsd_enabled", v) }; bump() }
+
+    /** Positive sampler-step count. No app-imposed ceiling; limited by the Long representation. */
+    var systemLsdSteps: Long
+        get() = getLongPreference("sys_lsd_steps", 1L)
+        set(v) {
+            require(v > 0L) { "LSD steps must be a positive integer" }
+            sp.edit { putLong("sys_lsd_steps", v) }
+            bump()
+        }
 
     /** Fixed seed makes the system voice say the same text the same way every time. */
     var systemDeterministic: Boolean

@@ -304,7 +304,11 @@ private fun ReviewPane(app: PocketApp, lab: VoiceLab, draft: VoiceDraft, consent
 
     SectionCard {
         Text("New voice ready", style = MaterialTheme.typography.titleMedium)
-        Text("${draft.embedding.frames} frames from %.1f s of audio · ${draft.note}".format(draft.reference.durationSec), style = MaterialTheme.typography.bodySmall)
+        Text(
+            "${draft.embedding.frames} frames from %.1f s of processed reference audio. Original decoded source: %.1f s. · ${draft.note}"
+                .format(draft.reference.durationSec, draft.originalRecording.durationSec),
+            style = MaterialTheme.typography.bodySmall,
+        )
     }
     OutlinedTextField(text, { text = it }, label = { Text("Preview text") }, modifier = Modifier.fillMaxWidth())
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -316,8 +320,15 @@ private fun ReviewPane(app: PocketApp, lab: VoiceLab, draft: VoiceDraft, consent
                 speaking = false
             }
         }) { Text(if (speaking) "Stop" else "Preview") }
-        OutlinedButton(onClick = { scope.launch(Dispatchers.Default) { PcmPlayer.playBlocking(draft.reference) } }) { Text("Reference clip") }
     }
+    OutlinedButton(
+        onClick = { scope.launch(Dispatchers.Default) { PcmPlayer.playBlocking(draft.originalRecording) } },
+        modifier = Modifier.fillMaxWidth(),
+    ) { Text("Play original recording") }
+    OutlinedButton(
+        onClick = { scope.launch(Dispatchers.Default) { PcmPlayer.playBlocking(draft.reference) } },
+        modifier = Modifier.fillMaxWidth(),
+    ) { Text("Play processed reference") }
     OutlinedTextField(name, { name = it }, label = { Text("Name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Button(onClick = { token?.cancel(); lab.save(draft, name, consent); onSaved() }, enabled = name.isNotBlank()) { Text("Save voice") }

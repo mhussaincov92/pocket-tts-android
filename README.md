@@ -20,12 +20,14 @@ An unofficial, fully on-device Android port of [Kyutai's Pocket TTS](https://git
   pitch that TalkBack sends, using a pitch-preserving time stretch, and it exposes every voice as an
   Android `Voice`.
 * **A companion app** for playing with the model:
-  * **Speak**: a playground with every generation knob (temperature, LSD steps, EOS padding,
-    seed, first-packet size, speed, pitch). It shows latency and real-time factor, and you can
-    share the result as a WAV.
+  * **Speak**: a playground for generation settings (temperature, optional custom LSD steps,
+    EOS padding, seed, first-packet size, speed, pitch). It shows latency and real-time factor,
+    and you can share the result as a WAV. LSD overrides accept any positive signed 64-bit integer
+    up to 9,223,372,036,854,775,807. There is no smaller app-imposed ceiling, but very high values
+    can make generation extraordinarily slow and exceed useful Float32 sampler-time precision.
   * **Voices**: the 27 Kyutai voices (downloaded on demand) plus your own voices:
-    * **Record**: choose a reference length from 1 to 20 seconds (20 seconds by default). Consent is required.
-    * **Import**: choose audio from any supported file; only the selected first 1–20 seconds are used.
+    * **Record**: choose a capture limit from 1 to 20 seconds (20 seconds by default). The current preparation path resamples, trims silence and peak-normalises the reference; the encoder's default conditioning cap can mean it actually embeds only about 16 seconds at a 12.5 fps model rate. Consent is required.
+    * **Import**: choose audio from any supported file; the selected first 1–20 seconds are prepared and stored as the reference. The encoder's default conditioning cap may shorten the audio used for the speaker embedding (about 16 seconds at 12.5 fps).
     * **Kyutai library**: clone the public source clip of a built-in voice, which gives you an
       editable copy.
     * **Remix**: a voice reads a reference text with extra sampling variation. The result is
@@ -34,13 +36,28 @@ An unofficial, fully on-device Android port of [Kyutai's Pocket TTS](https://git
       aligned and interpolated.
     * Star a voice to make it the system default for that language.
     * Hide built-in preset voices from the app and Android's advertised TTS voice list; the engine keeps an internal fallback.
-    * Export a **Pocket Voice backup** and import it later. The backup contains the original WAV, voice details, and any cached model-specific speaker-embedding `.safetensors` files.
+    * Export a **Pocket Voice backup** and import it later. New voices retain the decoded source recording separately from the processed reference WAV; backups carry both when the source is available, plus voice details and cached model-specific speaker-embedding `.safetensors` files. Imported media is decoded to mono audio by Android before the app processes it. Older saved voices and version-1 backups only have the processed reference, so they are not labelled as having an untouched source recording.
       These are this Android app's encoder embeddings; they are not interchangeable with the full transformer-state files produced by Kyutai's Python `pocket-tts export-voice` command.
   * **Models**: download or delete language models. See the table below.
-  * **Settings**: extra speed for screen readers, temperature, consistent delivery (seeded by the
-    text), threads, decoder precision, and a link to the system TTS settings.
+  * **Settings**: system speech-generation temperature, an optional custom LSD-step override
+    (off uses each model's default), consistent delivery (seeded by the text), screen-reader speed,
+    transformer threads, decoder precision, and a link to Android's system TTS settings. Custom
+    LSD values accept any positive signed 64-bit integer; high values can take a very long time and are
+    not guaranteed to improve speech quality.
 
 Speech processing and voice storage stay on the phone. Network use is for downloading model files and preset voices; voice backups leave the phone only when the user explicitly exports or shares one.
+
+## Versioning
+
+The first public APK is planned as **0.1.0**. The version scheme is:
+
+- Bug-fix-only releases increment the patch number: 0.1.1, 0.1.2.
+- Feature releases increment the minor number: 0.2.0, 0.3.0.
+- A substantially larger milestone can move to 1.0.0.
+- After 1.0.0, bug fixes use 1.0.1, 1.0.2 and feature releases use 1.1.0, 1.2.0.
+- Android's internal `versionCode` increases for every published APK, regardless of the displayed version.
+
+The release workflow only publishes a tagged APK after the core tests, signing-secret checks and release-certificate verification succeed.
 
 ## Languages
 

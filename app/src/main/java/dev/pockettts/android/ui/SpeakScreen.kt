@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -37,6 +38,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import dev.pockettts.android.PocketApp
@@ -67,6 +72,8 @@ fun SpeakScreen(app: PocketApp, openModels: () -> Unit) {
     var voiceId by rememberSaveable { mutableStateOf(app.prefs.playgroundVoice) }
     if (voices.none { it.id == voiceId }) voiceId = bundle?.let { voices.firstOrNull()?.id ?: app.engines.resolveVoice(it, null) }
     var advanced by rememberSaveable { mutableStateOf(false) }
+    var temperatureText by rememberSaveable { mutableStateOf(ui.temperature.toString()) }
+    var lsdText by rememberSaveable { mutableStateOf(ui.lsdSteps.toString()) }
 
     LaunchedEffect(bundle, voiceId) {
         app.prefs.playgroundBundle = bundle; app.prefs.playgroundVoice = voiceId
@@ -138,10 +145,56 @@ fun SpeakScreen(app: PocketApp, openModels: () -> Unit) {
 
         TextButton(onClick = { advanced = !advanced }) { Text(if (advanced) "Hide generation settings" else "Generation settings") }
         if (advanced) SectionCard {
-            LabeledSlider("Temperature", ui.temperature, 0f..1.5f, { "%.2f".format(it) }, { v -> vm.update { it.copy(temperature = v) } },
-                help = "Noise fed to the sampler. 0.3 is the tuned default; higher is more expressive but less stable; 0 is fully deterministic.")
-            LabeledSlider("Sampler steps (LSD)", ui.lsdSteps.toFloat(), 1f..8f, { it.roundToInt().toString() }, { v -> vm.update { it.copy(lsdSteps = v.roundToInt()) } }, steps = 6,
-                help = "Euler steps of the flow head per frame. The models are trained for 1; more is slower.")
+            OutlinedTextField(
+                value = temperatureText,
+                onValueChange = { raw ->
+                    if (raw.isEmpty() || raw.matches(Regex("""\d*\.?\d*"""))) {
+                        temperatureText = raw
+                        raw.toFloatOrNull()?.takeIf { it.isFinite() && it >= 0f }?.let { value ->
+                            vm.update { it.copy(temperature = value) }
+                        }
+                    }
+                },
+                label = { Text("Temperature") },
+                supportingText = { Text("0.3 is the tuned default. Higher values increase sampling variation and can make speech less stable. Any finite non-negative value can be entered.") },
+                isError = temperatureText.toFloatOrNull()?.let { it.isFinite() && it >= 0f } != true,
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                modifier = Modifier.fillMaxWidth().testTag("speak-temperature"),
+            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Override model sampler steps (LSD)")
+                    Text("Off uses the selected model's default. Higher custom values make each generated frame slower; they are not guaranteed to improve quality.", style = MaterialTheme.typography.bodySmall)
+                }
+                Switch(
+                    checked = ui.customLsdSteps,
+                    onCheckedChange = { enabled -> vm.update { it.copy(customLsdSteps = enabled) } },
+                    modifier = Modifier.semantics {
+                        contentDescription = "Use a custom LSD sampler step count for Speak"
+                    },
+                )
+            }
+            if (ui.customLsdSteps) {
+                val parsedSteps = lsdText.toLongOrNull()
+                OutlinedTextField(
+                    value = lsdText,
+                    onValueChange = { raw ->
+                        if (raw.all { it in '0'..'9' }) {
+                            lsdText = raw
+                            raw.toLongOrNull()?.takeIf { it > 0L }?.let { value ->
+                                vm.update { it.copy(lsdSteps = value) }
+                            }
+                        }
+                    },
+                    label = { Text("Sampler steps (LSD)") },
+                    supportingText = { Text("Any positive signed 64-bit whole number, with no smaller app-set ceiling. Every step adds another flow-model pass, so high values can take a very long time without improving quality. Extremely high counts can exceed the useful resolution of the 32-bit floating-point sampler time values. Stop cancels between steps.") },
+                    isError = parsedSteps == null || parsedSteps <= 0L,
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    modifier = Modifier.fillMaxWidth().testTag("speak-lsd-steps"),
+                )
+            }
             LabeledSlider("Speed", ui.speed, 0.5f..3f, { "%.2f×".format(it) }, { v -> vm.update { it.copy(speed = v) } },
                 help = "Applied after generation with a pitch-preserving time stretch.")
             LabeledSlider("Pitch", ui.pitch, 0.5f..2f, { "%.2f×".format(it) }, { v -> vm.update { it.copy(pitch = v) } })
@@ -156,7 +209,11 @@ fun SpeakScreen(app: PocketApp, openModels: () -> Unit) {
                 TextButton(onClick = { vm.update { it.copy(seed = (0L..99999L).random()) } }, enabled = ui.fixedSeed) { Text("Reroll") }
                 Switch(checked = ui.fixedSeed, onCheckedChange = { c -> vm.update { it.copy(fixedSeed = c) } })
             }
-            TextButton(onClick = { vm.update { SpeakUi(text = it.text) } }) { Text("Reset to defaults") }
+            TextButton(onClick = {
+                vm.update { SpeakUi(text = it.text) }
+                temperatureText = "0.3"
+                lsdText = "1"
+            }) { Text("Reset to defaults") }
         }
         SectionTitle("More samples")
         SAMPLES.drop(3).forEach { s -> TextButton(onClick = { vm.update { it.copy(text = s) } }) { Text(s, maxLines = 2) } }

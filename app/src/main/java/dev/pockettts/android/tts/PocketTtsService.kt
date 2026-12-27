@@ -12,7 +12,6 @@ import dev.pockettts.android.data.BundleSpec
 import dev.pockettts.android.data.Catalog
 import dev.pockettts.core.PocketTtsEngine
 import dev.pockettts.core.SpeechRateProcessor
-import dev.pockettts.core.SynthesisParams
 import dev.pockettts.core.Wav
 import java.util.Locale
 import kotlin.concurrent.thread
@@ -156,11 +155,7 @@ class PocketTtsService : TextToSpeechService() {
             speed = (request.speechRate / 100f) * prefs.systemRateScale
             pitch = request.pitch / 100f
         }
-        val params = SynthesisParams(
-            temperature = prefs.systemTemperature,
-            seed = if (prefs.systemDeterministic) text.hashCode().toLong() else null,
-            playbackRate = processor.speed,
-        )
+        val params = systemSynthesisParams(prefs, text, processor.speed)
         val maxBuf = callback.maxBufferSize
         fun send(pcm: FloatArray) {
             if (pcm.isEmpty() || token.isCancelled) return

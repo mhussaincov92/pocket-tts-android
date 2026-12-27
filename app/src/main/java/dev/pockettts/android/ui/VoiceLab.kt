@@ -16,7 +16,9 @@ import java.io.File
 /** A voice that exists only in memory until the user saves it. */
 class VoiceDraft(
     val bundle: String,
-    /** The clip the voice is defined by (saved as reference.wav). */
+    /** Decoded source audio before the app's reference preparation steps. */
+    val originalRecording: Audio,
+    /** Model-ready audio after resampling, silence trimming and normalisation. */
     val reference: Audio,
     val embedding: VoicePrompt.Embedding,
     val origin: VoiceOrigin,
@@ -38,10 +40,15 @@ class VoiceLab(private val app: PocketApp) {
         note: String = "",
         maxReferenceSeconds: Double = 20.0,
     ): VoiceDraft {
-        val ref = app.voices.prepareReference(audio, maxSec = maxReferenceSeconds)
+        require(maxReferenceSeconds in 1.0..20.0) { "Reference length must be between 1 and 20 seconds." }
+        // Keep the selected source clip before processing. Imported audio is already decoded
+        // to mono by AudioDecoder; this preserves its samples before app-side trimming/resampling.
+        val maxSamples = (maxReferenceSeconds * audio.sampleRate).toInt()
+        val original = Audio(audio.samples.copyOf(minOf(audio.samples.size, maxSamples)), audio.sampleRate)
+        val ref = app.voices.prepareReference(original, maxSec = maxReferenceSeconds)
         require(ref.durationSec >= 1.0) { "Need at least 1 second of speech (got ${"%.1f".format(ref.durationSec)} s)." }
         val emb = engines.engine(bundle).encodeVoice(ref)
-        return VoiceDraft(bundle, ref, emb, origin, note)
+        return VoiceDraft(bundle, original, ref, emb, origin, note)
     }
 
     /** Downloads one of Kyutai's public source clips and clones it. */
@@ -70,7 +77,7 @@ class VoiceLab(private val app: PocketApp) {
         val shifted = Audio(AudioOps.tapeShift(spoken.samples, 24000, semitones), 24000)
         val name = app.voices.displayName(baseVoice)
         return clone(bundle, shifted, VoiceOrigin.REMIX, "from $name, ${"%+.1f".format(semitones)} st").let {
-            VoiceDraft(it.bundle, it.reference, it.embedding, VoiceOrigin.REMIX, it.note)
+            VoiceDraft(it.bundle, it.originalRecording, it.reference, it.embedding, VoiceOrigin.REMIX, it.note)
         }
     }
 
@@ -92,7 +99,9 @@ class VoiceLab(private val app: PocketApp) {
             Audio(AudioOps.concat(parts), 24000)
         }
         val note = "${app.voices.displayName(a)} ${(100 - weightOfB * 100).toInt()}% + ${app.voices.displayName(b)} ${(weightOfB * 100).toInt()}%"
-        return VoiceDraft(bundle, app.voices.prepareReference(spoken), mixed, VoiceOrigin.BLEND, note)
+        val maxSamples = minOf(spoken.samples.size, spoken.sampleRate * 20)
+        val original = Audio(spoken.samples.copyOf(maxSamples), spoken.sampleRate)
+        return VoiceDraft(bundle, original, app.voices.prepareReference(original), mixed, VoiceOrigin.BLEND, note)
     }
 
     /** Speaks [text] with a draft voice, streaming to the speaker. */
@@ -126,5 +135,8 @@ class VoiceLab(private val app: PocketApp) {
     }
 
     fun save(draft: VoiceDraft, name: String, consent: Boolean): String =
-        app.voices.createCustom(name, draft.origin, draft.note, draft.reference, consent, draft.bundle, draft.embedding)
+        app.voices.createCustom(
+            name, draft.origin, draft.note, draft.reference, consent, draft.bundle, draft.embedding,
+            originalRecording = draft.originalRecording,
+        )
 }

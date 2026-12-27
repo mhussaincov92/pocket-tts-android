@@ -2,12 +2,13 @@ package dev.pockettts.android.features
 
 import android.content.Context
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.ui.test.assertDoesNotExist
-import androidx.compose.ui.test.assertExists
+import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.isToggleable
-import androidx.compose.ui.test.onAllNodes
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -15,9 +16,11 @@ import dev.pockettts.android.PocketApp
 import dev.pockettts.android.data.Catalog
 import dev.pockettts.android.data.VoiceOrigin
 import dev.pockettts.android.ui.SettingsScreen
+import dev.pockettts.android.ui.SpeakScreen
 import dev.pockettts.android.ui.VoicesScreen
 import dev.pockettts.core.Audio
 import org.junit.After
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -26,9 +29,9 @@ import org.junit.Test
 import org.junit.runner.RunWith
 
 /**
- * Compose-level checks for this fork's new voice-library controls.
- * No model is downloaded and no speech engine is invoked; an installed marker is enough to
- * exercise the voice-management screen with a real catalogue entry.
+ * Compose-level checks for this fork's voice-library and speech-generation controls.
+ * No model is downloaded and no audio synthesis is invoked; an installed marker is enough to
+ * render the Speak playground and exercise its accessible numeric settings.
  */
 @RunWith(AndroidJUnit4::class)
 class VoiceFeatureUiRegressionTest {
@@ -89,15 +92,55 @@ class VoiceFeatureUiRegressionTest {
     }
 
     @Test
+    fun settingsAcceptsCustomTemperature() {
+        compose.setContent { MaterialTheme { SettingsScreen(app) } }
+
+        compose.onNodeWithTag("system-temperature").performTextReplacement("0.75")
+        compose.waitForIdle()
+
+        compose.onNodeWithTag("system-temperature").assertTextContains("0.75")
+        assertEquals(0.75f, app.prefs.systemTemperature, 0f)
+    }
+
+    @Test
+    fun settingsAcceptsLargeCustomSamplerStepCount() {
+        compose.setContent { MaterialTheme { SettingsScreen(app) } }
+        assertFalse(app.prefs.systemLsdStepsEnabled)
+
+        compose.onNodeWithContentDescription("Use a custom LSD sampler step count for system speech").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithTag("system-lsd-steps").performTextReplacement("9223372036854775807")
+        compose.waitForIdle()
+
+        assertTrue(app.prefs.systemLsdStepsEnabled)
+        assertEquals(Long.MAX_VALUE, app.prefs.systemLsdSteps)
+    }
+
+    @Test
+    fun speakScreenExposesEditableMaximumLsdInputToScreenReaders() {
+        compose.setContent { MaterialTheme { SpeakScreen(app, openModels = {}) } }
+
+        compose.onNodeWithText("Generation settings").performClick()
+        compose.onNodeWithTag("speak-temperature").performTextReplacement("0.75")
+        compose.waitForIdle()
+        compose.onNodeWithTag("speak-temperature").assertTextContains("0.75")
+        compose.onNodeWithContentDescription("Use a custom LSD sampler step count for Speak").performClick()
+        compose.onNodeWithTag("speak-lsd-steps").performTextReplacement("9223372036854775807")
+        compose.waitForIdle()
+
+        compose.onNodeWithTag("speak-lsd-steps").assertTextContains("9223372036854775807")
+    }
+
+    @Test
     fun settingsSwitchHidesAndRestoresBuiltInVoicesPreference() {
         compose.setContent { MaterialTheme { SettingsScreen(app) } }
         compose.onNodeWithText("Show built-in voices").assertExists()
 
-        compose.onAllNodes(isToggleable()).onFirst().performClick()
+        compose.onAllNodes(isToggleable())[0].performClick()
         compose.waitForIdle()
         assertFalse(app.prefs.showBuiltinVoices)
 
-        compose.onAllNodes(isToggleable()).onFirst().performClick()
+        compose.onAllNodes(isToggleable())[0].performClick()
         compose.waitForIdle()
         assertTrue(app.prefs.showBuiltinVoices)
     }

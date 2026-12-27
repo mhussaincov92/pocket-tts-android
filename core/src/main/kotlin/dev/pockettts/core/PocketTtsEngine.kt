@@ -28,7 +28,7 @@ data class SynthesisParams(
     /** Variance of the sampling noise; the 2026 models were tuned for 0.3. */
     val temperature: Float = 0.3f,
     /** Euler steps of the flow / LSD sampler head; null = the model's default (1 for released models). */
-    val lsdSteps: Int? = null,
+    val lsdSteps: Long? = null,
     /** End-of-speech logit threshold; null = the model's default (-4 for Kyutai's models). */
     val eosThreshold: Float? = null,
     /** Frames generated after the end-of-speech logit fires; null = model/heuristic default. */
@@ -47,7 +47,19 @@ data class SynthesisParams(
     val maxChunkFrames: Int = 16,
     /** Speed the caller will play the audio at (e.g. a screen reader's rate); sizes the buffer estimate. */
     val playbackRate: Float = 1f,
-)
+) {
+    init {
+        require(temperature.isFinite() && temperature >= 0f) {
+            "Temperature must be a finite, non-negative number."
+        }
+        require(lsdSteps == null || lsdSteps > 0L) {
+            "LSD steps must be a positive integer when specified."
+        }
+        require(noiseClamp == null || noiseClamp.isFinite() && noiseClamp >= 0f) {
+            "Noise clamp must be a finite, non-negative number when specified."
+        }
+    }
+}
 
 data class SynthesisStats(
     val chunks: Int,
@@ -100,7 +112,7 @@ class EngineOptions(
  * `mimi_encoder` (voice cloning) and `mimi_decoder` (latents -> 24 kHz audio).
  *
  * Thread-safe: synthesis calls are serialised by an internal lock. Audio is streamed while the
- * transformer runs on a background thread, and every call can be cancelled between frames.
+ * transformer runs on a background thread, and every call can be cancelled between sampler steps.
  */
 class PocketTtsEngine(val bundleDir: File, val options: EngineOptions = EngineOptions()) : Closeable {
     val config: BundleConfig = BundleConfig.load(File(bundleDir, "bundle.json"))
@@ -624,9 +636,9 @@ class PocketTtsEngine(val bundleDir: File, val options: EngineOptions = EngineOp
         val maxFrames = min(ceil((ids.size / 3.0 + 2.0) * config.frameRate).toInt(), room)
         val rng = params.seed?.let { Random(it) } ?: Random()
         val std = sqrt(max(0f, params.temperature).toDouble())
-        val lsd = max(1, params.lsdSteps ?: config.lsdSteps ?: 1)
+        val lsd = params.lsdSteps ?: config.lsdSteps ?: 1L
         val eosThreshold = params.eosThreshold ?: config.eosThreshold ?: -4f
-        val dt = 1f / lsd
+        val dt = 1f / lsd.toFloat()
         val latentDim = config.latentDim
 
         val tokenT = OnnxTensor.createTensor(env, LongBuffer.wrap(LongArray(ids.size) { ids[it].toLong() }), longArrayOf(1, ids.size.toLong()))
@@ -634,8 +646,6 @@ class PocketTtsEngine(val bundleDir: File, val options: EngineOptions = EngineOp
         tokenT.close()
         val emptySeq = emptyFloat(1, 0, latentDim.toLong())
         val emptyText = emptyFloat(1, 0, config.conditioningDim.toLong())
-        val sArr = Array(lsd) { floatTensor(floatArrayOf(it * dt), 1, 1) }
-        val tArr = Array(lsd) { floatTensor(floatArrayOf(it * dt + dt), 1, 1) }
         var state: Array<OnnxTensor>? = null
         try {
             val first = runLm(emptySeq, textEmb, voice.state)
@@ -659,16 +669,25 @@ class PocketTtsEngine(val bundleDir: File, val options: EngineOptions = EngineOp
                         params.noiseClamp?.let { c -> v = v.coerceIn(-c, c) }
                         x[i] = v
                     }
-                    for (k in 0 until lsd) {
-                        val xt = floatTensor(x, 1, latentDim.toLong())
-                        val tf = System.nanoTime()
-                        lmFlow.run(mapOf("c" to out.conditioning, "s" to sArr[k], "t" to tArr[k], "x" to xt)).use { r ->
-                            flowNs.addAndGet(System.nanoTime() - tf)
-                            val v = (r.get(0) as OnnxTensor).floatBuffer
-                            for (i in 0 until latentDim) x[i] += v.get(i) * dt
+                    for (k in 0L until lsd) {
+                        // Keep sampler memory constant even when an advanced user requests a
+                        // very large step count. Each step still costs one ONNX flow invocation.
+                        if (cancel.isCancelled) return
+                        val interval = LsdStepSchedule.interval(k, lsd)
+                        floatTensor(floatArrayOf(interval.start), 1, 1).use { s ->
+                            floatTensor(floatArrayOf(interval.end), 1, 1).use { t ->
+                                floatTensor(x, 1, latentDim.toLong()).use { xt ->
+                                    val tf = System.nanoTime()
+                                    lmFlow.run(mapOf("c" to out.conditioning, "s" to s, "t" to t, "x" to xt)).use { r ->
+                                        flowNs.addAndGet(System.nanoTime() - tf)
+                                        val v = (r.get(0) as OnnxTensor).floatBuffer
+                                        for (i in 0 until latentDim) x[i] += v.get(i) * dt
+                                    }
+                                }
+                            }
                         }
-                        xt.close()
                     }
+                    if (cancel.isCancelled) return
                     emit(x.copyOf())
                     cur = x
                 } finally {
@@ -678,7 +697,6 @@ class PocketTtsEngine(val bundleDir: File, val options: EngineOptions = EngineOp
         } finally {
             closeAll(state)
             textEmb.close(); emptySeq.close(); emptyText.close()
-            sArr.forEach { it.close() }; tArr.forEach { it.close() }
         }
     }
 

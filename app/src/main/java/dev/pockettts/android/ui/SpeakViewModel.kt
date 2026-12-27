@@ -24,7 +24,8 @@ import java.io.File
 data class SpeakUi(
     val text: String = "",
     val temperature: Float = 0.3f,
-    val lsdSteps: Int = 1,
+    val lsdSteps: Long = 1L,
+    val customLsdSteps: Boolean = false,
     val speed: Float = 1f,
     val pitch: Float = 1f,
     /** -1 = automatic */
@@ -51,7 +52,7 @@ class SpeakViewModel(app: Application) : AndroidViewModel(app) {
 
     fun params(s: SpeakUi = ui.value) = SynthesisParams(
         temperature = s.temperature,
-        lsdSteps = s.lsdSteps,
+        lsdSteps = s.lsdSteps.takeIf { s.customLsdSteps },
         framesAfterEos = s.framesAfterEos.takeIf { it >= 0 },
         seed = if (s.fixedSeed) s.seed else null,
         firstChunkFrames = s.firstChunkFrames,

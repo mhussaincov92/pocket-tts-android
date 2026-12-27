@@ -9,6 +9,9 @@ import dev.pockettts.android.data.Prefs
 import dev.pockettts.android.data.VoiceOrigin
 import dev.pockettts.android.data.VoiceStore
 import dev.pockettts.android.engine.EngineManager
+import dev.pockettts.android.tts.systemSynthesisParams
+import dev.pockettts.android.ui.SpeakUi
+import dev.pockettts.android.ui.SpeakViewModel
 import dev.pockettts.core.Audio
 import dev.pockettts.core.VoicePrompt
 import dev.pockettts.core.Wav
@@ -87,7 +90,7 @@ class VoiceFeatureRegressionTest {
     }
 
     @Test
-    fun exportedArchiveContainsVersionedManifestAndOriginalRecording() {
+    fun exportedArchiveMarksWhenOriginalRecordingIsUnavailable() {
         val id = createVoice()
         val archive = export(id)
         val entries = archiveEntries(archive)
@@ -95,11 +98,57 @@ class VoiceFeatureRegressionTest {
         assertTrue(entries.contains("manifest.json"))
         assertTrue(entries.contains("reference.wav"))
         assertEquals(2, entries.size)
-        assertTrue(String(entries.getValue("manifest.json"), Charsets.UTF_8)
-            .contains("\"format\":\"pocket-tts-voice\""))
-        assertTrue(String(entries.getValue("manifest.json"), Charsets.UTF_8)
-            .contains("\"version\":1"))
+        val manifest = String(entries.getValue("manifest.json"), Charsets.UTF_8)
+        assertTrue(manifest.contains("\"format\": \"pocket-tts-voice\""))
+        assertTrue(manifest.contains("\"version\": 2"))
+        assertFalse(manifest.contains("\"hasOriginalRecording\": true"))
         assertTrue(String(entries.getValue("reference.wav"), Charsets.US_ASCII).startsWith("RIFF"))
+    }
+
+    @Test
+    fun newVoiceKeepsOriginalDecodedRecordingSeparateAndRestoresItFromBackup() {
+        val original = Audio(FloatArray(24_000) { if (it < 12_000) 0.12f else 0.24f }, 24_000)
+        val processed = Audio(FloatArray(12_000) { 0.45f }, 24_000)
+        val id = voices.createCustom(
+            name = "Source preservation fixture",
+            origin = VoiceOrigin.RECORDED,
+            note = "Separate source and prepared reference",
+            reference = processed,
+            consent = true,
+            originalRecording = original,
+        )
+
+        val restoredSource = voices.originalRecordingAudio(id)
+        assertNotNull(restoredSource)
+        assertEquals(1.0, restoredSource!!.durationSec, 0.001)
+        assertEquals(0.12f, restoredSource.samples[0], 0.0001f)
+        assertEquals(0.45f, voices.referenceAudio(id).samples[0], 0.0001f)
+
+        val archive = export(id)
+        val entries = archiveEntries(archive)
+        assertTrue(entries.contains("original.wav"))
+        val manifest = String(entries.getValue("manifest.json"), Charsets.UTF_8)
+        assertTrue(manifest.contains("\"version\": 2"))
+        assertTrue(manifest.contains("\"hasOriginalRecording\": true"))
+
+        val importedId = voices.importCustom(ByteArrayInputStream(archive))
+        val importedSource = voices.originalRecordingAudio(importedId)
+        assertNotNull(importedSource)
+        assertEquals(1.0, importedSource!!.durationSec, 0.001)
+        assertEquals(0.12f, importedSource.samples[0], 0.0001f)
+        assertEquals(0.45f, voices.referenceAudio(importedId).samples[0], 0.0001f)
+    }
+
+    @Test
+    fun versionOneBackupRemainsImportableWithoutInventingAnOriginalRecording() {
+        val id = voices.importCustom(ByteArrayInputStream(zip(
+            "manifest.json" to manifest(version = 1),
+            "reference.wav" to wavBytes(),
+        )))
+
+        assertNotNull(voices.customMeta(id))
+        assertTrue(voices.referenceFile(id).isFile)
+        assertEquals(null, voices.originalRecordingAudio(id))
     }
 
     @Test
@@ -152,6 +201,75 @@ class VoiceFeatureRegressionTest {
         val entries = archiveEntries(export(id))
         assertFalse(entries.contains("unexpected.txt"))
         assertFalse(entries.keys.any { it.contains("not-a-supported-model") })
+    }
+
+    @Test
+    fun migratesPreviouslyStoredIntSamplerStepsToLong() {
+        context.getSharedPreferences("pocket_tts", Context.MODE_PRIVATE)
+            .edit().putInt("sys_lsd_steps", 256).commit()
+
+        val migrated = Prefs(context)
+
+        assertEquals(256L, migrated.systemLsdSteps)
+        assertEquals(256L, context.getSharedPreferences("pocket_tts", Context.MODE_PRIVATE)
+            .getLong("sys_lsd_steps", -1L))
+    }
+
+    @Test
+    fun systemLsdOverrideDefaultsOffAndPersistsMaximumPositiveInteger() {
+        assertFalse(prefs.systemLsdStepsEnabled)
+        assertEquals(1L, prefs.systemLsdSteps)
+
+        prefs.systemLsdStepsEnabled = true
+        prefs.systemLsdSteps = Long.MAX_VALUE
+
+        val reloaded = Prefs(context)
+        assertTrue(reloaded.systemLsdStepsEnabled)
+        assertEquals(Long.MAX_VALUE, reloaded.systemLsdSteps)
+    }
+
+    @Test(expected = IllegalArgumentException::class)
+    fun systemLsdPreferenceRejectsZero() {
+        prefs.systemLsdSteps = 0
+    }
+
+    @Test(expected = IllegalArgumentException::class)
+    fun systemLsdPreferenceRejectsNegativeValues() {
+        prefs.systemLsdSteps = -1
+    }
+
+    @Test
+    fun systemSpeechParameterMappingUsesModelDefaultUntilOverrideIsEnabled() {
+        prefs.systemTemperature = 0.65f
+        prefs.systemLsdSteps = Long.MAX_VALUE
+        val defaults = systemSynthesisParams(prefs, "same text", 1.25f)
+
+        assertNull(defaults.lsdSteps)
+        assertEquals(0.65f, defaults.temperature, 0f)
+        assertEquals(1.25f, defaults.playbackRate, 0f)
+        assertEquals("same text".hashCode().toLong(), defaults.seed)
+
+        prefs.systemLsdStepsEnabled = true
+        prefs.systemDeterministic = false
+        val overridden = systemSynthesisParams(prefs, "same text", 1.25f)
+
+        assertEquals(Long.MAX_VALUE, overridden.lsdSteps)
+        assertNull(overridden.seed)
+    }
+
+    @Test
+    fun speakViewModelPassesModelDefaultOrMaximumCustomLsdSteps() {
+        val viewModel = SpeakViewModel(context.applicationContext as android.app.Application)
+
+        val modelDefault = viewModel.params(
+            SpeakUi(lsdSteps = Long.MAX_VALUE, customLsdSteps = false),
+        )
+        val maximumOverride = viewModel.params(
+            SpeakUi(lsdSteps = Long.MAX_VALUE, customLsdSteps = true),
+        )
+
+        assertNull(modelDefault.lsdSteps)
+        assertEquals(Long.MAX_VALUE, maximumOverride.lsdSteps)
     }
 
     @Test
@@ -248,7 +366,7 @@ class VoiceFeatureRegressionTest {
             "manifest.json" to manifest(),
             "reference.wav" to wavBytes(),
             "../escaped.txt" to "must not escape staging".toByteArray(),
-        ), "unsupported file")
+        ))
         assertFalse(File(context.cacheDir, "escaped.txt").exists())
     }
 
@@ -442,6 +560,7 @@ class VoiceFeatureRegressionTest {
     }
 
     private fun assertImportRejected(archive: ByteArray, messagePart: String? = null) {
+        val beforeIds = voices.customMetas().map { it.id to it.name }.toSet()
         val failure = runCatching {
             voices.importCustom(ByteArrayInputStream(archive))
         }.exceptionOrNull()
@@ -452,7 +571,11 @@ class VoiceFeatureRegressionTest {
                 failure!!.message.orEmpty().contains(messagePart, ignoreCase = true),
             )
         }
-        assertTrue("A rejected import must not create a saved voice", voices.customMetas().isEmpty())
+        assertEquals(
+            "A rejected import must not add, remove or modify saved voices",
+            beforeIds,
+            voices.customMetas().map { it.id to it.name }.toSet(),
+        )
         assertTrue(
             "Temporary import staging directories must be removed",
             context.cacheDir.listFiles().orEmpty().none { it.name.startsWith("voice-import-") },
