@@ -306,7 +306,7 @@ class VoiceStore(private val context: Context) {
         val encoder = listOf("mimi_encoder.onnx", "mimi_encoder_int8.onnx", "mimi_encoder_int4.onnx")
             .map { File(engine.bundleDir, it) }.firstOrNull { it.isFile }
             ?: error("The selected model does not contain a voice encoder.")
-        return "$"+"{bundle}:"+sha256(config)+":"+encoder.name+":"+encoder.length()+":"+encoder.lastModified()+":"+engine.options.maxVoiceFrames
+        return "${bundle}:"+sha256(config)+":"+encoder.name+":"+encoder.length()+":"+encoder.lastModified()+":"+engine.options.maxVoiceFrames
     }
 
     fun embeddingInfo(id: String, bundle: String): EmbeddingCacheMetadata? = runCatching {
@@ -323,7 +323,7 @@ class VoiceStore(private val context: Context) {
     /** Disables persistent reuse by deleting only derived tensors, never source audio. */
     fun clearEmbeddingCache(bundle: String) {
         customRoot.listFiles().orEmpty().forEach { directory ->
-            File(directory, "emb_$"+"{bundle}.safetensors").delete()
+            File(directory, "emb_${bundle}.safetensors").delete()
         }
     }
 
@@ -372,9 +372,9 @@ class VoiceStore(private val context: Context) {
                     val encoderFile = listOf("mimi_encoder.onnx", "mimi_encoder_int8.onnx", "mimi_encoder_int4.onnx")
                         .map { File(modelDir, it) }.firstOrNull { it.isFile }
                     if (modelConfig.isFile && encoderFile != null) {
-                        val encoderId = "$"+"{bundle}:"+sha256(modelConfig)+":"+encoderFile.name+":"+
+                        val encoderId = "${bundle}:"+sha256(modelConfig)+":"+encoderFile.name+":"+
                             encoderFile.length()+":"+encoderFile.lastModified()+":"+info.conditioningLimitFrames
-                        File(dir, "emb_$"+"{bundle}.json").writeText(
+                        File(dir, "emb_${bundle}.json").writeText(
                             json.encodeToString(
                                 EmbeddingCacheMetadata.serializer(),
                                 EmbeddingCacheMetadata(
