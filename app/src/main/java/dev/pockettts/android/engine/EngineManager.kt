@@ -50,19 +50,23 @@ class EngineManager(
     /** Prevents a voice's cached tensors being replaced while that same voice is speaking. */
     private val maintenanceLock = ReentrantLock()
     private val maintenanceChanged = maintenanceLock.newCondition()
+    /** Serialises maintenance operations while leaving ordinary speech on different voices concurrent. */
+    private val maintenanceOperationLock = ReentrantLock()
     private val activeVoiceUses = HashMap<String, Int>()
+    private val activeBundleUses = HashMap<String, Int>()
     /** The real synthesis tokens, grouped by voice so maintenance can stop system TTS as well as Speak. */
     private val activeVoiceTokens = HashMap<String, MutableSet<PocketTtsEngine.CancelToken>>()
     /** Tokens grouped by model so releasing one language cannot cancel another model's speech. */
     private val activeBundleTokens = HashMap<String, MutableSet<PocketTtsEngine.CancelToken>>()
     private val voicesUnderMaintenance = HashSet<String>()
+    private val bundlesUnderMaintenance = HashSet<String>()
 
     private fun beginVoiceUse(
         voiceId: String,
         bundle: String,
         token: PocketTtsEngine.CancelToken? = null,
     ) = maintenanceLock.withLock {
-        while (voiceId in voicesUnderMaintenance) {
+        while (voiceId in voicesUnderMaintenance || bundle in bundlesUnderMaintenance) {
             try {
                 maintenanceChanged.await()
             } catch (interrupted: InterruptedException) {
@@ -71,6 +75,7 @@ class EngineManager(
             }
         }
         activeVoiceUses[voiceId] = (activeVoiceUses[voiceId] ?: 0) + 1
+        activeBundleUses[bundle] = (activeBundleUses[bundle] ?: 0) + 1
         if (token != null) {
             activeVoiceTokens.getOrPut(voiceId) { HashSet() }.add(token)
             activeBundleTokens.getOrPut(bundle) { HashSet() }.add(token)
@@ -94,6 +99,8 @@ class EngineManager(
         }
         val remaining = (activeVoiceUses[voiceId] ?: 1) - 1
         if (remaining <= 0) activeVoiceUses.remove(voiceId) else activeVoiceUses[voiceId] = remaining
+        val bundleRemaining = (activeBundleUses[bundle] ?: 1) - 1
+        if (bundleRemaining <= 0) activeBundleUses.remove(bundle) else activeBundleUses[bundle] = bundleRemaining
         maintenanceChanged.signalAll()
     }
 
@@ -103,34 +110,64 @@ class EngineManager(
      * it does not assume the app's most recently-created Speak token belongs to this voice.
      * New requests for this same voice wait until [operation] finishes; other voices remain usable.
      */
-    fun <T> withVoiceMaintenance(voiceId: String, operation: () -> T): T {
-        var claimed = false
-        try {
-            val tokensToCancel = maintenanceLock.withLock {
-                check(voicesUnderMaintenance.add(voiceId)) { "This voice is already being updated." }
-                claimed = true
-                activeVoiceTokens[voiceId]?.toList().orEmpty()
-            }
-            // Cancel outside the lock: token cancellation must not block completion callbacks
-            // that need the same lock to unregister themselves.
-            tokensToCancel.forEach { it.cancel() }
-            maintenanceLock.withLock {
-                try {
-                    while ((activeVoiceUses[voiceId] ?: 0) > 0) maintenanceChanged.await()
-                } catch (interrupted: InterruptedException) {
-                    Thread.currentThread().interrupt()
-                    throw IllegalStateException("Interrupted while waiting for voice playback to stop.", interrupted)
+    fun <T> withVoiceMaintenance(voiceId: String, operation: () -> T): T =
+        maintenanceOperationLock.withLock {
+            var claimed = false
+            try {
+                val tokensToCancel = maintenanceLock.withLock {
+                    check(voicesUnderMaintenance.add(voiceId)) { "This voice is already being updated." }
+                    claimed = true
+                    activeVoiceTokens[voiceId]?.toList().orEmpty()
+                }
+                tokensToCancel.forEach { it.cancel() }
+                maintenanceLock.withLock {
+                    try {
+                        while ((activeVoiceUses[voiceId] ?: 0) > 0) maintenanceChanged.await()
+                    } catch (interrupted: InterruptedException) {
+                        Thread.currentThread().interrupt()
+                        throw IllegalStateException("Interrupted while waiting for voice playback to stop.", interrupted)
+                    }
+                }
+                forgetVoice(voiceId)
+                operation()
+            } finally {
+                if (claimed) maintenanceLock.withLock {
+                    voicesUnderMaintenance.remove(voiceId)
+                    maintenanceChanged.signalAll()
                 }
             }
-            forgetVoice(voiceId)
-            return operation()
-        } finally {
-            if (claimed) maintenanceLock.withLock {
-                voicesUnderMaintenance.remove(voiceId)
-                maintenanceChanged.signalAll()
+        }
+
+    /**
+     * Serialises a model-wide settings/cache change against every active use of that model.
+     * Active speech for this model is cancelled; new work for it waits until [operation] finishes.
+     */
+    fun <T> withBundleMaintenance(bundle: String, operation: () -> T): T =
+        maintenanceOperationLock.withLock {
+            var claimed = false
+            try {
+                val tokensToCancel = maintenanceLock.withLock {
+                    check(bundlesUnderMaintenance.add(bundle)) { "This model is already being updated." }
+                    claimed = true
+                    activeBundleTokens[bundle]?.toList().orEmpty()
+                }
+                tokensToCancel.forEach { it.cancel() }
+                maintenanceLock.withLock {
+                    try {
+                        while ((activeBundleUses[bundle] ?: 0) > 0) maintenanceChanged.await()
+                    } catch (interrupted: InterruptedException) {
+                        Thread.currentThread().interrupt()
+                        throw IllegalStateException("Interrupted while waiting for model use to stop.", interrupted)
+                    }
+                }
+                operation()
+            } finally {
+                if (claimed) maintenanceLock.withLock {
+                    bundlesUnderMaintenance.remove(bundle)
+                    maintenanceChanged.signalAll()
+                }
             }
         }
-    }
 
     fun isLoaded(bundle: String): Boolean = synchronized(lock) { bundle in loaded }
 
