@@ -24,6 +24,8 @@ data class ReferenceAudioResult(
  */
 object ReferenceAudioProcessor {
     const val MODEL_SAMPLE_RATE = 24_000
+    /** Bump when the deterministic cleanup recipe changes, to invalidate derived caches. */
+    const val RECIPE_VERSION = 1
 
     fun process(source: Audio, options: ReferenceAudioOptions): ReferenceAudioResult {
         require(source.samples.isNotEmpty()) { "The source recording is empty." }
