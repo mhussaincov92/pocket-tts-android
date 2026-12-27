@@ -145,6 +145,67 @@ class VoiceFeatureUiRegressionTest {
         assertTrue(app.prefs.showBuiltinVoices)
     }
 
+    @Test
+    fun systemSpeechAdvancedControlsAreScreenReaderReachableAndPersist() {
+        compose.setContent { MaterialTheme { SettingsScreen(app) } }
+
+        compose.onNodeWithContentDescription("Use a custom end-of-speech threshold for system speech")
+            .performClick()
+        compose.onNodeWithTag("system-eos-threshold").performTextReplacement("-5.5")
+        compose.waitForIdle()
+
+        assertEquals(-5.5f, app.prefs.systemEosThreshold, 0f)
+        compose.onNodeWithText("Changes how easily the model decides a sentence has finished.")
+            .assertExists()
+    }
+
+    @Test
+    fun speakScreenExposesNoiseAndChunkControlsWithPlainLanguageHelp() {
+        compose.setContent { MaterialTheme { SpeakScreen(app, openModels = {}) } }
+        compose.onNodeWithText("Generation settings").performClick()
+
+        compose.onNodeWithContentDescription("Limit random generation noise in Speak").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithTag("speak-noise-clamp").performTextReplacement("0.5")
+        compose.onNodeWithTag("speak-min-frames-eos").performTextReplacement("8")
+        compose.waitForIdle()
+
+        compose.onNodeWithText("Restricts random starting noise. It may make speech more restrained, but very low values can flatten the voice.")
+            .assertExists()
+        compose.onNodeWithTag("speak-noise-clamp").assertTextContains("0.5")
+        compose.onNodeWithTag("speak-min-frames-eos").assertTextContains("8")
+    }
+
+    @Test
+    fun voiceProcessingSwitchesAreAccessibleAndSaveTheirOptions() {
+        compose.setContent { MaterialTheme { VoicesScreen(app, openModels = {}) } }
+        compose.onNodeWithText("Voice preparation and conditioning settings").performClick()
+
+        compose.onNodeWithContentDescription("Reduce quiet background noise in the voice reference")
+            .performClick()
+        compose.waitForIdle()
+
+        assertTrue(app.prefs.referenceProcessingOptions(spec.id).noiseReductionEnabled)
+        compose.onNodeWithText(
+            "Uses a lightweight noise gate to turn down very quiet sections. It is not studio-quality noise removal and can soften quiet syllables if set too strongly.",
+        ).assertExists()
+    }
+
+    @Test
+    fun conditioningLimitRequiresApplyAndReportsModelFrames() {
+        compose.setContent { MaterialTheme { VoicesScreen(app, openModels = {}) } }
+        compose.onNodeWithText("Voice preparation and conditioning settings").performClick()
+        compose.onNodeWithTag("conditioning-max-seconds").performTextReplacement("12")
+        compose.waitForIdle()
+
+        assertEquals(16.0, app.prefs.conditioningMaxSeconds(spec.id), 0.001)
+        compose.onNodeWithText("Apply conditioning limit").performClick()
+        compose.waitForIdle()
+
+        assertEquals(12.0, app.prefs.conditioningMaxSeconds(spec.id), 0.001)
+        compose.onNodeWithText("The entered limit is about 150 frames.").assertExists()
+    }
+
     private object FileRoots {
         fun clear(context: Context) {
             context.filesDir.resolve("voices").deleteRecursively()
