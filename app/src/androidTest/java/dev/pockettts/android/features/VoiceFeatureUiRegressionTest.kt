@@ -2,11 +2,8 @@ package dev.pockettts.android.features
 
 import android.content.Context
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.ui.test.assertDoesNotExist
-import androidx.compose.ui.test.assertExists
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.isToggleable
-import androidx.compose.ui.test.onAllNodes
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -139,11 +136,11 @@ class VoiceFeatureUiRegressionTest {
         compose.setContent { MaterialTheme { SettingsScreen(app) } }
         compose.onNodeWithText("Show built-in voices").assertExists()
 
-        compose.onAllNodes(isToggleable()).onFirst().performClick()
+        compose.onAllNodes(isToggleable())[0].performClick()
         compose.waitForIdle()
         assertFalse(app.prefs.showBuiltinVoices)
 
-        compose.onAllNodes(isToggleable()).onFirst().performClick()
+        compose.onAllNodes(isToggleable())[0].performClick()
         compose.waitForIdle()
         assertTrue(app.prefs.showBuiltinVoices)
     }
