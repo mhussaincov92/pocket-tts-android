@@ -5,6 +5,7 @@ import android.content.ComponentCallbacks2
 import dev.pockettts.android.data.ModelStore
 import dev.pockettts.android.data.Prefs
 import dev.pockettts.android.data.VoiceStore
+import dev.pockettts.android.data.VoiceConditioningManager
 import dev.pockettts.android.engine.EngineManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -19,6 +20,8 @@ class PocketApp : Application() {
         private set
     lateinit var voices: VoiceStore
         private set
+    lateinit var conditioning: VoiceConditioningManager
+        private set
     lateinit var models: ModelStore
         private set
     lateinit var engines: EngineManager
@@ -30,8 +33,9 @@ class PocketApp : Application() {
         prefs = Prefs(this)
         voiceSettings = prefs
         voices = VoiceStore(this)
+        conditioning = VoiceConditioningManager(voices)
         models = ModelStore(this, scope) { voices }
-        engines = EngineManager(models, voices, prefs, voiceSettings)
+        engines = EngineManager(models, voices, prefs, voiceSettings, conditioning)
     }
 
     @Suppress("DEPRECATION")
