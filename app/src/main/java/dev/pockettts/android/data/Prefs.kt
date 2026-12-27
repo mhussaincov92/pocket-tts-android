@@ -117,10 +117,22 @@ class Prefs(context: Context) {
 
     var systemFirstChunkFrames: Int
         get() = sp.getInt("sys_first_chunk_frames", 2)
-        set(v) { require(v > 0); sp.edit { putInt("sys_first_chunk_frames", v) }; bump() }
+        set(v) {
+            require(v > 0 && v <= systemMaxChunkFrames) {
+                "The first audio packet cannot exceed the maximum decoder batch."
+            }
+            sp.edit { putInt("sys_first_chunk_frames", v) }
+            bump()
+        }
     var systemMaxChunkFrames: Int
         get() = sp.getInt("sys_max_chunk_frames", 16)
-        set(v) { require(v > 0); sp.edit { putInt("sys_max_chunk_frames", v) }; bump() }
+        set(v) {
+            require(v > 0 && v >= systemFirstChunkFrames) {
+                "The maximum decoder batch cannot be smaller than the first audio packet."
+            }
+            sp.edit { putInt("sys_max_chunk_frames", v) }
+            bump()
+        }
 
     /**
      * Reference preparation is shared by every model because each saved voice has one prepared
