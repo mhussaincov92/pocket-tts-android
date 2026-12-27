@@ -110,7 +110,7 @@ fun SettingsScreen(app: PocketApp) {
                 },
                 label = { Text("Temperature") },
                 supportingText = { Text("0.3 is the current default. Higher values increase sampling variation and may make speech less stable. Any finite non-negative value can be entered.") },
-                isError = temperatureText.isNotEmpty() && parsedTemperature?.let { it.isFinite() && it >= 0f } != true,
+                isError = parsedTemperature?.let { it.isFinite() && it >= 0f } != true,
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                 modifier = Modifier.fillMaxWidth(),
@@ -133,7 +133,7 @@ fun SettingsScreen(app: PocketApp) {
                 OutlinedTextField(
                     value = lsdText,
                     onValueChange = { raw ->
-                        if (raw.all { it.isDigit() }) {
+                        if (raw.all { it in '0'..'9' }) {
                             lsdText = raw
                             raw.toIntOrNull()?.takeIf { it > 0 }?.let { app.prefs.systemLsdSteps = it }
                         }
