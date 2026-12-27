@@ -171,9 +171,9 @@ class EngineManager(
                         else -> error("Voice $key is not downloaded for $bundle")
                     }
                 }
-                voiceId.startsWith("c:") -> voices.customEmbedding(
+                voiceId.startsWith("c:") -> conditioning.customEmbedding(
                     voiceId.removePrefix("c:"), bundle, eng,
-                    useCache = prefs.conditioningCacheEnabled(bundle),
+                    useCache = voiceSettings.conditioningCacheEnabled(bundle),
                 )
                 else -> error("Unknown voice $voiceId")
             }
@@ -195,9 +195,9 @@ class EngineManager(
             val loadedModel = load(bundle)
             synchronized(bundleLock(bundle)) {
                 synchronized(lock) { loadedModel.voices.remove(voiceId)?.close() }
-                val embedding = voices.customEmbedding(
+                val embedding = conditioning.customEmbedding(
                     voiceId.removePrefix("c:"), bundle, loadedModel.engine,
-                    useCache = prefs.conditioningCacheEnabled(bundle),
+                    useCache = voiceSettings.conditioningCacheEnabled(bundle),
                     forceRebuild = true,
                 )
                 val conditioned = loadedModel.engine.conditionVoice(embedding)
