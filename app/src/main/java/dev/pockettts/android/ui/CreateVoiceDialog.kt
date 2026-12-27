@@ -78,7 +78,9 @@ fun CreateVoiceDialog(app: PocketApp, bundle: String, mode: CreateMode, onDismis
     var working by remember { mutableStateOf<String?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     var consent by remember { mutableStateOf(false) }
-    var cloneSeconds by remember { mutableFloatStateOf(20f) }
+    var cloneSeconds by remember(bundle) {
+        mutableFloatStateOf(app.prefs.referenceProcessingOptions(bundle).maxReferenceSeconds.toFloat())
+    }
     var token by remember { mutableStateOf<PocketTtsEngine.CancelToken?>(null) }
     val needsConsent = mode == CreateMode.RECORD || mode == CreateMode.IMPORT
 
