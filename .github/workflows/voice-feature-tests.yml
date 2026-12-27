@@ -10,12 +10,14 @@ on:
       - "app/src/main/java/dev/pockettts/android/engine/EngineManager.kt"
       - "app/src/main/java/dev/pockettts/android/tts/PocketTtsService.kt"
       - "app/src/main/java/dev/pockettts/android/ui/**"
+      - "core/src/**"
+      - "core/build.gradle.kts"
       - "app/src/androidTest/java/dev/pockettts/android/features/**"
       - "app/build.gradle.kts"
       - "gradle/libs.versions.toml"
       - ".github/workflows/voice-feature-tests.yml"
   push:
-    branches: [main]
+    branches: [main, "feature/advanced-speech-controls"]
 
 permissions:
   contents: read
