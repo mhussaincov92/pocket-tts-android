@@ -15,6 +15,8 @@ class PocketApp : Application() {
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     lateinit var prefs: Prefs
         private set
+    lateinit var voiceSettings: dev.pockettts.android.data.VoiceSettingsRepository
+        private set
     lateinit var voices: VoiceStore
         private set
     lateinit var models: ModelStore
@@ -26,9 +28,10 @@ class PocketApp : Application() {
         super.onCreate()
         instance = this
         prefs = Prefs(this)
+        voiceSettings = prefs
         voices = VoiceStore(this)
         models = ModelStore(this, scope) { voices }
-        engines = EngineManager(models, voices, prefs)
+        engines = EngineManager(models, voices, prefs, voiceSettings)
     }
 
     @Suppress("DEPRECATION")
