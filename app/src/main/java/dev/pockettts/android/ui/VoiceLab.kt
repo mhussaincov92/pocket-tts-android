@@ -163,5 +163,6 @@ class VoiceLab(private val app: PocketApp) {
             originalRecording = draft.originalRecording,
             processingOptions = draft.processingOptions,
             conditioningInfo = draft.conditioningInfo,
+            conditioningEngine = engines.engine(draft.bundle),
         )
 }
