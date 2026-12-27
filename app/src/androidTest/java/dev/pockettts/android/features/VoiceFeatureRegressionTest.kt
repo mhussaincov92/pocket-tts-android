@@ -9,6 +9,9 @@ import dev.pockettts.android.data.Prefs
 import dev.pockettts.android.data.VoiceOrigin
 import dev.pockettts.android.data.VoiceStore
 import dev.pockettts.android.engine.EngineManager
+import dev.pockettts.android.tts.systemSynthesisParams
+import dev.pockettts.android.ui.SpeakUi
+import dev.pockettts.android.ui.SpeakViewModel
 import dev.pockettts.core.Audio
 import dev.pockettts.core.VoicePrompt
 import dev.pockettts.core.Wav
@@ -152,6 +155,63 @@ class VoiceFeatureRegressionTest {
         val entries = archiveEntries(export(id))
         assertFalse(entries.contains("unexpected.txt"))
         assertFalse(entries.keys.any { it.contains("not-a-supported-model") })
+    }
+
+    @Test
+    fun systemLsdOverrideDefaultsOffAndPersistsMaximumPositiveInteger() {
+        assertFalse(prefs.systemLsdStepsEnabled)
+        assertEquals(1, prefs.systemLsdSteps)
+
+        prefs.systemLsdStepsEnabled = true
+        prefs.systemLsdSteps = Int.MAX_VALUE
+
+        val reloaded = Prefs(context)
+        assertTrue(reloaded.systemLsdStepsEnabled)
+        assertEquals(Int.MAX_VALUE, reloaded.systemLsdSteps)
+    }
+
+    @Test(expected = IllegalArgumentException::class)
+    fun systemLsdPreferenceRejectsZero() {
+        prefs.systemLsdSteps = 0
+    }
+
+    @Test(expected = IllegalArgumentException::class)
+    fun systemLsdPreferenceRejectsNegativeValues() {
+        prefs.systemLsdSteps = -1
+    }
+
+    @Test
+    fun systemSpeechParameterMappingUsesModelDefaultUntilOverrideIsEnabled() {
+        prefs.systemTemperature = 0.65f
+        prefs.systemLsdSteps = Int.MAX_VALUE
+        val defaults = systemSynthesisParams(prefs, "same text", 1.25f)
+
+        assertNull(defaults.lsdSteps)
+        assertEquals(0.65f, defaults.temperature, 0f)
+        assertEquals(1.25f, defaults.playbackRate, 0f)
+        assertEquals("same text".hashCode().toLong(), defaults.seed)
+
+        prefs.systemLsdStepsEnabled = true
+        prefs.systemDeterministic = false
+        val overridden = systemSynthesisParams(prefs, "same text", 1.25f)
+
+        assertEquals(Int.MAX_VALUE, overridden.lsdSteps)
+        assertNull(overridden.seed)
+    }
+
+    @Test
+    fun speakViewModelPassesModelDefaultOrMaximumCustomLsdSteps() {
+        val viewModel = SpeakViewModel(context.applicationContext as android.app.Application)
+
+        val modelDefault = viewModel.params(
+            SpeakUi(lsdSteps = Int.MAX_VALUE, customLsdSteps = false),
+        )
+        val maximumOverride = viewModel.params(
+            SpeakUi(lsdSteps = Int.MAX_VALUE, customLsdSteps = true),
+        )
+
+        assertNull(modelDefault.lsdSteps)
+        assertEquals(Int.MAX_VALUE, maximumOverride.lsdSteps)
     }
 
     @Test
