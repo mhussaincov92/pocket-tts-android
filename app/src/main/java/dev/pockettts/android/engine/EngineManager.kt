@@ -51,9 +51,14 @@ class EngineManager(
     private val maintenanceLock = ReentrantLock()
     private val maintenanceChanged = maintenanceLock.newCondition()
     private val activeVoiceUses = HashMap<String, Int>()
+    /** The real synthesis tokens, grouped by voice so maintenance can stop system TTS as well as Speak. */
+    private val activeVoiceTokens = HashMap<String, MutableSet<PocketTtsEngine.CancelToken>>()
     private val voicesUnderMaintenance = HashSet<String>()
 
-    private fun beginVoiceUse(voiceId: String) = maintenanceLock.withLock {
+    private fun beginVoiceUse(
+        voiceId: String,
+        token: PocketTtsEngine.CancelToken? = null,
+    ) = maintenanceLock.withLock {
         while (voiceId in voicesUnderMaintenance) {
             try {
                 maintenanceChanged.await()
@@ -63,9 +68,19 @@ class EngineManager(
             }
         }
         activeVoiceUses[voiceId] = (activeVoiceUses[voiceId] ?: 0) + 1
+        if (token != null) activeVoiceTokens.getOrPut(voiceId) { HashSet() }.add(token)
     }
 
-    private fun endVoiceUse(voiceId: String) = maintenanceLock.withLock {
+    private fun endVoiceUse(
+        voiceId: String,
+        token: PocketTtsEngine.CancelToken? = null,
+    ) = maintenanceLock.withLock {
+        if (token != null) {
+            activeVoiceTokens[voiceId]?.let { tokens ->
+                tokens.remove(token)
+                if (tokens.isEmpty()) activeVoiceTokens.remove(voiceId)
+            }
+        }
         val remaining = (activeVoiceUses[voiceId] ?: 1) - 1
         if (remaining <= 0) activeVoiceUses.remove(voiceId) else activeVoiceUses[voiceId] = remaining
         maintenanceChanged.signalAll()
@@ -73,26 +88,33 @@ class EngineManager(
 
     /**
      * Stops and waits for synthesis using this voice before replacing its audio or embedding.
+     * It cancels the actual tokens registered by synthesis, including Android system-TTS requests;
+     * it does not assume the app's most recently-created Speak token belongs to this voice.
      * New requests for this same voice wait until [operation] finishes; other voices remain usable.
      */
     fun <T> withVoiceMaintenance(voiceId: String, operation: () -> T): T {
-        maintenanceLock.withLock {
-            check(voicesUnderMaintenance.add(voiceId)) { "This voice is already being updated." }
-            if ((activeVoiceUses[voiceId] ?: 0) > 0) current?.cancel()
-            try {
-                while ((activeVoiceUses[voiceId] ?: 0) > 0) maintenanceChanged.await()
-            } catch (interrupted: InterruptedException) {
-                voicesUnderMaintenance.remove(voiceId)
-                maintenanceChanged.signalAll()
-                Thread.currentThread().interrupt()
-                throw IllegalStateException("Interrupted while waiting for voice playback to stop.", interrupted)
-            }
-        }
+        var claimed = false
         try {
+            val tokensToCancel = maintenanceLock.withLock {
+                check(voicesUnderMaintenance.add(voiceId)) { "This voice is already being updated." }
+                claimed = true
+                activeVoiceTokens[voiceId]?.toList().orEmpty()
+            }
+            // Cancel outside the lock: token cancellation must not block completion callbacks
+            // that need the same lock to unregister themselves.
+            tokensToCancel.forEach { it.cancel() }
+            maintenanceLock.withLock {
+                try {
+                    while ((activeVoiceUses[voiceId] ?: 0) > 0) maintenanceChanged.await()
+                } catch (interrupted: InterruptedException) {
+                    Thread.currentThread().interrupt()
+                    throw IllegalStateException("Interrupted while waiting for voice playback to stop.", interrupted)
+                }
+            }
             forgetVoice(voiceId)
             return operation()
         } finally {
-            maintenanceLock.withLock {
+            if (claimed) maintenanceLock.withLock {
                 voicesUnderMaintenance.remove(voiceId)
                 maintenanceChanged.signalAll()
             }
@@ -248,13 +270,13 @@ class EngineManager(
         token: PocketTtsEngine.CancelToken,
         onAudio: (FloatArray) -> Unit,
     ): SynthesisStats {
-        beginVoiceUse(voiceId)
+        beginVoiceUse(voiceId, token)
         try {
             val v = voice(bundle, voiceId)
             if (token.isCancelled) return SynthesisStats(0, 0, 0.0, -1, 0, true)
             return v.engine.synthesize(text, v, params, token, onAudio = onAudio)
         } finally {
-            endVoiceUse(voiceId)
+            endVoiceUse(voiceId, token)
         }
     }
 
