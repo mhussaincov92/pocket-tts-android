@@ -43,7 +43,7 @@ class VoiceLab(private val app: PocketApp) {
         origin: VoiceOrigin,
         note: String = "",
         maxReferenceSeconds: Double = 20.0,
-    ): VoiceDraft {
+    ): VoiceDraft = engines.withBundleUse(bundle) {
         require(maxReferenceSeconds in 1.0..20.0) { "Reference length must be between 1 and 20 seconds." }
         // Keep the selected source clip before processing. Imported audio is already decoded
         // to mono by AudioDecoder; this preserves its samples before app-side trimming/resampling.
@@ -63,7 +63,7 @@ class VoiceLab(private val app: PocketApp) {
             conditioningLimitFrames = engine.options.maxVoiceFrames,
             encoderFingerprint = app.conditioning.encoderFingerprint(bundle, engine),
         )
-        return VoiceDraft(bundle, original, ref, encoded.embedding, origin, note, options, info)
+        VoiceDraft(bundle, original, ref, encoded.embedding, origin, note, options, info)
     }
 
     /** Downloads one of Kyutai's public source clips and clones it. */
@@ -104,7 +104,8 @@ class VoiceLab(private val app: PocketApp) {
      * interpolated. The blended voice then reads the text once more; that clip becomes the new
      * voice's reference so it can be re-cloned by other language models.
      */
-    fun blend(bundle: String, a: String, b: String, weightOfB: Float, seed: Long, token: PocketTtsEngine.CancelToken): VoiceDraft {
+    fun blend(bundle: String, a: String, b: String, weightOfB: Float, seed: Long, token: PocketTtsEngine.CancelToken): VoiceDraft =
+        engines.withBundleUse(bundle, token) {
         val eng = engines.engine(bundle)
         val ea = eng.encodeVoice(render(bundle, a, 0.3f, seed, token))
         check(!token.isCancelled) { "Cancelled" }
@@ -126,22 +127,23 @@ class VoiceLab(private val app: PocketApp) {
             eng.config.frameRate, eng.options.maxVoiceFrames,
             app.conditioning.encoderFingerprint(bundle, eng),
         )
-        return VoiceDraft(bundle, original, processed.audio, mixed, VoiceOrigin.BLEND, note, options, info)
+        VoiceDraft(bundle, original, processed.audio, mixed, VoiceOrigin.BLEND, note, options, info)
     }
 
     /** Speaks [text] with a draft voice, streaming to the speaker. */
-    fun preview(draft: VoiceDraft, text: String, token: PocketTtsEngine.CancelToken) {
-        val eng = engines.engine(draft.bundle)
-        engines.conditionTransient(draft.bundle, draft.embedding).use { cv ->
-            val p = PcmPlayer()
-            try {
-                eng.synthesize(text, cv, SynthesisParams(), token, onAudio = { p.write(it) })
-                if (!token.isCancelled) p.drain()
-            } finally {
-                p.stop()
+    fun preview(draft: VoiceDraft, text: String, token: PocketTtsEngine.CancelToken) =
+        engines.withBundleUse(draft.bundle, token) {
+            val eng = engines.engine(draft.bundle)
+            engines.conditionTransient(draft.bundle, draft.embedding).use { cv ->
+                val p = PcmPlayer()
+                try {
+                    eng.synthesize(text, cv, SynthesisParams(), token, onAudio = { p.write(it) })
+                    if (!token.isCancelled) p.drain()
+                } finally {
+                    p.stop()
+                }
             }
         }
-    }
 
     /** Speaks with a saved voice. */
     fun previewSaved(bundle: String, voiceId: String, text: String, token: PocketTtsEngine.CancelToken) {
