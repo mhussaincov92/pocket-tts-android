@@ -69,8 +69,8 @@ fun SpeakScreen(app: PocketApp, openModels: () -> Unit) {
     var voiceId by rememberSaveable { mutableStateOf(app.prefs.playgroundVoice) }
     if (voices.none { it.id == voiceId }) voiceId = bundle?.let { voices.firstOrNull()?.id ?: app.engines.resolveVoice(it, null) }
     var advanced by rememberSaveable { mutableStateOf(false) }
-    var temperatureText by rememberSaveable(ui.temperature) { mutableStateOf(ui.temperature.toString()) }
-    var lsdText by rememberSaveable(ui.lsdSteps) { mutableStateOf(ui.lsdSteps.toString()) }
+    var temperatureText by rememberSaveable { mutableStateOf(ui.temperature.toString()) }
+    var lsdText by rememberSaveable { mutableStateOf(ui.lsdSteps.toString()) }
 
     LaunchedEffect(bundle, voiceId) {
         app.prefs.playgroundBundle = bundle; app.prefs.playgroundVoice = voiceId
