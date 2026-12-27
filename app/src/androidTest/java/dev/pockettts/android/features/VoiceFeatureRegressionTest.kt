@@ -562,12 +562,12 @@ class VoiceFeatureRegressionTest {
             noiseReductionEnabled = true,
             noiseReductionStrength = 0.35f,
         )
-        prefs.setReferenceProcessingOptions("en-test", options)
+        prefs.setReferenceProcessingOptions(options)
         prefs.setConditioningMaxSeconds("en-test", 12.0)
         prefs.setConditioningCacheEnabled("en-test", false)
 
         val reloaded = Prefs(context)
-        assertEquals(options, reloaded.referenceProcessingOptions("en-test"))
+        assertEquals(options, reloaded.referenceProcessingOptions())
         assertEquals(12.0, reloaded.conditioningMaxSeconds("en-test"), 0.001)
         assertEquals(150, reloaded.conditioningMaxFrames("en-test", 12.5))
         assertFalse(reloaded.conditioningCacheEnabled("en-test"))
