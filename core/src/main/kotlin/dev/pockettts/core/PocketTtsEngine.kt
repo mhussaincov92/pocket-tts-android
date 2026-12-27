@@ -47,7 +47,19 @@ data class SynthesisParams(
     val maxChunkFrames: Int = 16,
     /** Speed the caller will play the audio at (e.g. a screen reader's rate); sizes the buffer estimate. */
     val playbackRate: Float = 1f,
-)
+) {
+    init {
+        require(temperature.isFinite() && temperature >= 0f) {
+            "Temperature must be a finite, non-negative number."
+        }
+        require(lsdSteps == null || lsdSteps > 0) {
+            "LSD steps must be a positive integer when specified."
+        }
+        require(noiseClamp == null || noiseClamp.isFinite() && noiseClamp >= 0f) {
+            "Noise clamp must be a finite, non-negative number when specified."
+        }
+    }
+}
 
 data class SynthesisStats(
     val chunks: Int,
@@ -624,7 +636,7 @@ class PocketTtsEngine(val bundleDir: File, val options: EngineOptions = EngineOp
         val maxFrames = min(ceil((ids.size / 3.0 + 2.0) * config.frameRate).toInt(), room)
         val rng = params.seed?.let { Random(it) } ?: Random()
         val std = sqrt(max(0f, params.temperature).toDouble())
-        val lsd = max(1, params.lsdSteps ?: config.lsdSteps ?: 1)
+        val lsd = params.lsdSteps ?: config.lsdSteps ?: 1
         val eosThreshold = params.eosThreshold ?: config.eosThreshold ?: -4f
         val dt = 1f / lsd
         val latentDim = config.latentDim
@@ -661,8 +673,9 @@ class PocketTtsEngine(val bundleDir: File, val options: EngineOptions = EngineOp
                         // Keep sampler memory constant even when an advanced user requests a
                         // very large step count. Each step still costs one ONNX flow invocation.
                         if (cancel.isCancelled) return
-                        floatTensor(floatArrayOf(k * dt), 1, 1).use { s ->
-                            floatTensor(floatArrayOf(k * dt + dt), 1, 1).use { t ->
+                        val interval = LsdStepSchedule.interval(k, lsd)
+                        floatTensor(floatArrayOf(interval.start), 1, 1).use { s ->
+                            floatTensor(floatArrayOf(interval.end), 1, 1).use { t ->
                                 floatTensor(x, 1, latentDim.toLong()).use { xt ->
                                     val tf = System.nanoTime()
                                     lmFlow.run(mapOf("c" to out.conditioning, "s" to s, "t" to t, "x" to xt)).use { r ->
