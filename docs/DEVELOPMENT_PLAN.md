@@ -32,7 +32,8 @@ The goal is a reliable, accessible Pocket TTS Android fork, not a general-purpos
 
 - Run core Kotlin tests and build the debug APK for each code change.
 - Test the recording and import limits, short-recording validation, voice saving, and playback.
-- Test voice backup round-trips, malformed/oversized archive rejection, and hidden built-in voice behaviour in both the companion UI and Android TTS service.
+- Run the dedicated `VoiceFeatureRegressionTest` emulator suite for backup round-trips, malformed/oversized archive rejection, cached-embedding preservation, hidden built-in voice selection, and internal fallback behaviour. Keep this fork-specific suite separate from upstream ONNX, tokenizer, synthesis, and benchmark tests.
+- Add UI/service integration coverage for the visible menu and Android voice enumeration when those components are refactored behind testable interfaces.
 - Test the Android TTS service with TalkBack and other screen-reader use cases on a physical Android device.
 - Keep any test recordings synthetic or appropriately licensed. Never put personal voice recordings in CI or repository files.
 
