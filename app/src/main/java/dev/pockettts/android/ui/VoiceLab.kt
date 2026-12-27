@@ -164,5 +164,6 @@ class VoiceLab(private val app: PocketApp) {
             processingOptions = draft.processingOptions,
             conditioningInfo = draft.conditioningInfo,
             conditioningEngine = engines.engine(draft.bundle),
+            cacheEmbedding = app.prefs.conditioningCacheEnabled(draft.bundle),
         )
 }
