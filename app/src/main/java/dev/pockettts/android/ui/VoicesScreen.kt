@@ -315,6 +315,7 @@ fun VoicesScreen(app: PocketApp, openModels: () -> Unit) {
                         onClick = {
                             val seconds = pendingConditioningSeconds ?: return@Button
                             app.prefs.setConditioningMaxSeconds(b, seconds)
+                            app.voices.clearEmbeddingCache(b)
                             app.engines.release(b)
                             message = "Conditioning limit saved. The model will use the new limit the next time it loads."
                         },
@@ -328,7 +329,7 @@ fun VoicesScreen(app: PocketApp, openModels: () -> Unit) {
                         "Save and reuse speaker embedding cache for this model",
                     ) {
                         app.prefs.setConditioningCacheEnabled(b, it)
-                        if (!it) app.voices.clearEmbeddingCache(b)
+                        if (!it) app.voices.clearEmbeddingCache(b, preserveMetadata = true)
                         app.engines.release(b)
                     }
                     Text(
