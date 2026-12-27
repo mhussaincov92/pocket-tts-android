@@ -293,24 +293,34 @@ fun VoicesScreen(app: PocketApp, openModels: () -> Unit) {
                     var conditioningSecondsText by remember(b) {
                         mutableStateOf(app.prefs.conditioningMaxSeconds(b).toString())
                     }
+                    val pendingConditioningSeconds = conditioningSecondsText.toDoubleOrNull()
+                        ?.takeIf { it in 1.0..20.0 }
+                    val displayedConditioningFrames =
+                        ((pendingConditioningSeconds ?: app.prefs.conditioningMaxSeconds(b)) * modelFrameRate).toInt()
                     OutlinedTextField(
                         value = conditioningSecondsText,
                         onValueChange = { raw ->
-                            if (raw.matches(Regex("""\d*(\.\d*)?"""))) {
-                                conditioningSecondsText = raw
-                                raw.toDoubleOrNull()?.takeIf { it in 1.0..20.0 }?.let {
-                                    app.prefs.setConditioningMaxSeconds(b, it)
-                                    app.engines.release(b)
-                                }
-                            }
+                            if (raw.matches(Regex("""\d*(\.\d*)?"""))) conditioningSecondsText = raw
                         },
                         label = { Text("Maximum conditioning duration in seconds") },
                         supportingText = {
-                            Text("The speaker encoder uses at most this much audio. This model runs at ${"%.2f".format(modelFrameRate)} frames per second, so the current limit is ${conditioningFrames} frames. Longer references do not automatically mean better voice matching.")
+                            Text("The speaker encoder uses at most this much audio. This model runs at ${"%.2f".format(modelFrameRate)} frames per second. The entered limit is about $displayedConditioningFrames frames. Longer references do not automatically mean better voice matching.")
                         },
+                        isError = pendingConditioningSeconds == null,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth().testTag("conditioning-max-seconds"),
                     )
+                    Button(
+                        onClick = {
+                            val seconds = pendingConditioningSeconds ?: return@Button
+                            app.prefs.setConditioningMaxSeconds(b, seconds)
+                            app.engines.release(b)
+                            message = "Conditioning limit saved. The model will use the new limit the next time it loads."
+                        },
+                        enabled = pendingConditioningSeconds != null &&
+                            pendingConditioningSeconds != app.prefs.conditioningMaxSeconds(b),
+                    ) { Text("Apply conditioning limit") }
                     VoiceSettingsToggle(
                         "Save and reuse speaker embeddings",
                         "When on, the app saves the model-specific voice representation on this phone so it can load faster next time. When off, it rebuilds the representation when needed and does not keep the reusable tensor file.",
