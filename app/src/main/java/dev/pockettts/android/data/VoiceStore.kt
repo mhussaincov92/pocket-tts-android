@@ -1,0 +1,345 @@
+package dev.pockettts.android.data
+
+import android.content.Context
+import dev.pockettts.android.audio.AudioDecoder
+import dev.pockettts.core.Audio
+import dev.pockettts.core.AudioOps
+import dev.pockettts.core.PocketTtsEngine
+import dev.pockettts.core.VoicePrompt
+import dev.pockettts.core.Wav
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
+import java.io.File
+import java.io.InputStream
+import java.io.OutputStream
+import java.io.FileOutputStream
+import java.util.UUID
+import java.util.zip.ZipEntry
+import java.util.zip.ZipInputStream
+import java.util.zip.ZipOutputStream
+
+/** How a custom voice came to be. */
+@Serializable
+enum class VoiceOrigin { RECORDED, IMPORTED, LIBRARY, REMIX, BLEND }
+
+/** A voice as listed in the UI and exposed to Android. */
+data class VoiceEntry(
+    /** `b:<key>` for a built-in voice, `c:<uuid>` for a custom one. */
+    val id: String,
+    val name: String,
+    val builtin: Boolean,
+    val subtitle: String,
+    val gender: String? = null,
+    val createdAt: Long = 0,
+)
+
+/**
+ * Built-in voices are model-specific transformer states downloaded per language.
+ * Custom voices are stored as a reference recording (the source of truth, usable by every
+ * language model) plus a per-model cache of the speaker embedding computed from it.
+ */
+class VoiceStore(private val context: Context) {
+    private val builtinRoot = File(context.filesDir, "voices/builtin")
+    private val customRoot = File(context.filesDir, "voices/custom")
+    private val json = Json { ignoreUnknownKeys = true; prettyPrint = true }
+    private val _revision = MutableStateFlow(0)
+    /** Bumps on every change of the voice list. */
+    val revision: StateFlow<Int> = _revision
+
+    @Serializable
+    data class CustomMeta(
+        val id: String,
+        val name: String,
+        val origin: VoiceOrigin,
+        val note: String = "",
+        val createdAt: Long = System.currentTimeMillis(),
+        val consent: Boolean = false,
+    )
+
+    private fun changed() { _revision.value++ }
+
+    // ------------------------------------------------------------------ built-in
+
+    /** A built-in voice's precomputed transformer state (Kyutai or repo voices). */
+    fun builtinFile(bundle: String, key: String) = File(builtinRoot, "$bundle/$key.safetensors")
+
+    /** A built-in voice's audio prompt, cloned on the phone (models without precomputed voices). */
+    fun builtinClip(bundle: String, key: String): File? =
+        File(builtinRoot, bundle).listFiles()?.firstOrNull { it.name.startsWith("$key.clip.") }
+
+    /** Cached speaker embedding of a clip voice. */
+    fun builtinClipEmbedding(bundle: String, key: String) = File(builtinRoot, "$bundle/$key.emb.safetensors")
+
+    fun hasBuiltin(bundle: String, key: String) = builtinFile(bundle, key).exists() || builtinClip(bundle, key) != null
+
+    suspend fun downloadBuiltin(bundle: String, key: String) {
+        if (hasBuiltin(bundle, key)) return
+        val spec = Catalog.bundle(bundle) ?: error("Unknown model $bundle")
+        val v = spec.voice(key) ?: error("Unknown voice $key for $bundle")
+        val url = Catalog.voiceUrl(spec, v)
+        val f = if (v.kind == BuiltinVoice.Kind.CLIP) {
+            File(builtinRoot, "$bundle/$key.clip.${url.substringAfterLast('.').lowercase().take(5)}")
+        } else builtinFile(bundle, key)
+        Downloader.download(url, f) {}
+        changed()
+    }
+
+    fun deleteBuiltin(bundle: String, key: String) {
+        builtinFile(bundle, key).delete()
+        builtinClip(bundle, key)?.delete()
+        builtinClipEmbedding(bundle, key).delete()
+        changed()
+    }
+
+    /** Decodes any reference clip (WAV directly, other formats with Android's decoders). */
+    fun readClip(f: File): Audio =
+        if (f.name.endsWith(".wav")) Wav.read(f) else AudioDecoder.decode(context, android.net.Uri.fromFile(f))
+
+    /** Speaker embedding of a clip voice for its model (computed once, then cached). */
+    fun builtinClipPrompt(bundle: String, key: String, engine: PocketTtsEngine): VoicePrompt.Embedding {
+        val cache = builtinClipEmbedding(bundle, key)
+        if (cache.exists()) runCatching { return VoicePrompt.Embedding.load(cache) }
+        val clip = builtinClip(bundle, key) ?: error("Voice $key is not downloaded for $bundle")
+        val emb = engine.encodeVoice(prepareReference(readClip(clip)))
+        emb.save(cache)
+        return emb
+    }
+
+    // ------------------------------------------------------------------ custom
+
+    private fun customDir(id: String) = File(customRoot, id)
+
+    @Serializable
+    private data class BackupManifest(
+        val format: String,
+        val version: Int,
+        val voice: CustomMeta,
+        val embeddingBundles: List<String>,
+    )
+
+    /** Writes a portable .pocketvoice ZIP containing the source WAV, metadata and cached embeddings. */
+    fun exportCustom(id: String, output: OutputStream) {
+        val meta = customMeta(id) ?: error("Voice $id was not found")
+        val reference = referenceFile(id).takeIf { it.isFile } ?: error("Voice $id has no reference recording")
+        val embeddings = customDir(id).listFiles().orEmpty().mapNotNull { file ->
+            if (!file.name.startsWith("emb_") || !file.name.endsWith(".safetensors")) return@mapNotNull null
+            val bundle = file.name.removePrefix("emb_").removeSuffix(".safetensors")
+            if (Catalog.bundle(bundle)?.canClone == true && file.isFile) bundle to file else null
+        }.sortedBy { it.first }
+        val manifest = BackupManifest("pocket-tts-voice", 1, meta, embeddings.map { it.first })
+        ZipOutputStream(output.buffered()).use { zip ->
+            zip.putNextEntry(ZipEntry("manifest.json"))
+            zip.write(json.encodeToString(BackupManifest.serializer(), manifest).toByteArray(Charsets.UTF_8))
+            zip.closeEntry()
+
+            fun addFile(entryName: String, file: File) {
+                zip.putNextEntry(ZipEntry(entryName))
+                file.inputStream().buffered().use { it.copyTo(zip) }
+                zip.closeEntry()
+            }
+            addFile("reference.wav", reference)
+            embeddings.forEach { (bundle, file) -> addFile("embeddings/$bundle.safetensors", file) }
+        }
+    }
+
+    /** Imports a validated .pocketvoice backup under a fresh local ID; it never overwrites a voice. */
+    fun importCustom(input: InputStream): String {
+        val staging = File(context.cacheDir, "voice-import-${UUID.randomUUID()}").apply { mkdirs() }
+        try {
+            val extracted = linkedMapOf<String, File>()
+            var totalBytes = 0L
+            var entryCount = 0
+            ZipInputStream(input.buffered()).use { zip ->
+                while (true) {
+                    val entry = zip.nextEntry ?: break
+                    entryCount++
+                    require(entryCount <= 64) { "The backup contains too many files." }
+                    if (entry.isDirectory) {
+                        zip.closeEntry()
+                        continue
+                    }
+                    val name = entry.name
+                    val safe = name == "manifest.json" || name == "reference.wav" ||
+                        Regex("embeddings/[A-Za-z0-9_.-]+\\.safetensors").matches(name)
+                    require(safe) { "The backup contains an unsupported file: $name" }
+                    require(name !in extracted) { "The backup contains a duplicate file: $name" }
+                    val target = File(staging, name).apply { parentFile?.mkdirs() }
+                    var entryBytes = 0L
+                    FileOutputStream(target).buffered().use { out ->
+                        val buffer = ByteArray(16 * 1024)
+                        while (true) {
+                            val count = zip.read(buffer)
+                            if (count < 0) break
+                            entryBytes += count
+                            totalBytes += count
+                            require(entryBytes <= 32L * 1024 * 1024 && totalBytes <= 64L * 1024 * 1024) {
+                                "The backup is too large to import safely."
+                            }
+                            out.write(buffer, 0, count)
+                        }
+                    }
+                    extracted[name] = target
+                    zip.closeEntry()
+                }
+            }
+
+            val manifestFile = extracted["manifest.json"] ?: error("This is not a Pocket TTS voice backup.")
+            val reference = extracted["reference.wav"] ?: error("The backup is missing its original recording.")
+            require(manifestFile.length() <= 256L * 1024) { "The backup manifest is too large." }
+            val manifest = json.decodeFromString(BackupManifest.serializer(), manifestFile.readText())
+            require(manifest.format == "pocket-tts-voice" && manifest.version == 1) {
+                "This Pocket TTS voice backup version is not supported."
+            }
+            require(manifest.embeddingBundles.size <= 62) { "The backup lists too many model embeddings." }
+            require(manifest.embeddingBundles.distinct().size == manifest.embeddingBundles.size) {
+                "The backup lists the same model embedding more than once."
+            }
+            val expectedEntries = setOf("manifest.json", "reference.wav") + manifest.embeddingBundles.map { "embeddings/$it.safetensors" }
+            require(extracted.keys == expectedEntries) { "The backup contents do not match its manifest." }
+
+            val audio = Wav.read(reference)
+            require(audio.durationSec in 0.5..20.5) { "The reference recording has an unsupported length." }
+            for (bundle in manifest.embeddingBundles) {
+                require(Catalog.bundle(bundle)?.canClone == true) { "The backup contains an embedding for an unsupported model: $bundle" }
+                val embeddingFile = extracted.getValue("embeddings/$bundle.safetensors")
+                val embedding = VoicePrompt.Embedding.load(embeddingFile)
+                require(embedding.frames in 1..512 && embedding.dim in 1..4096) {
+                    "The saved embedding for $bundle is invalid."
+                }
+            }
+
+            val id = UUID.randomUUID().toString().substring(0, 8)
+            val destination = customDir(id)
+            check(!destination.exists()) { "A voice with the generated ID already exists; please import again." }
+            destination.mkdirs()
+            try {
+                reference.copyTo(File(destination, "reference.wav"))
+                manifest.embeddingBundles.forEach { bundle ->
+                    extracted.getValue("embeddings/$bundle.safetensors")
+                        .copyTo(File(destination, "emb_$bundle.safetensors"))
+                }
+                val importedMeta = manifest.voice.copy(
+                    id = id,
+                    name = manifest.voice.name.trim().take(64).ifEmpty { "Imported voice $id" },
+                    note = manifest.voice.note.take(500),
+                )
+                File(destination, "meta.json").writeText(json.encodeToString(CustomMeta.serializer(), importedMeta))
+            } catch (t: Throwable) {
+                destination.deleteRecursively()
+                throw t
+            }
+            changed()
+            return id
+        } finally {
+            staging.deleteRecursively()
+        }
+    }
+    fun referenceFile(id: String) = File(customDir(id), "reference.wav")
+    private fun embeddingFile(id: String, bundle: String) = File(customDir(id), "emb_$bundle.safetensors")
+
+    fun customMetas(): List<CustomMeta> =
+        (customRoot.listFiles() ?: emptyArray()).mapNotNull { d ->
+            runCatching { json.decodeFromString(CustomMeta.serializer(), File(d, "meta.json").readText()) }.getOrNull()
+                ?.takeIf { referenceFile(it.id).exists() }
+        }.sortedByDescending { it.createdAt }
+
+    fun customMeta(id: String): CustomMeta? = runCatching {
+        json.decodeFromString(CustomMeta.serializer(), File(customDir(id), "meta.json").readText())
+    }.getOrNull()
+
+    /**
+     * Saves a new custom voice from a reference recording. If [embedding] was already computed
+     * for [bundle] it is cached right away.
+     */
+    fun createCustom(
+        name: String, origin: VoiceOrigin, note: String, reference: Audio, consent: Boolean,
+        bundle: String? = null, embedding: VoicePrompt.Embedding? = null,
+    ): String {
+        val id = UUID.randomUUID().toString().substring(0, 8)
+        val dir = customDir(id).apply { mkdirs() }
+        Wav.write(File(dir, "reference.wav"), reference)
+        if (bundle != null && embedding != null) embedding.save(embeddingFile(id, bundle))
+        File(dir, "meta.json").writeText(json.encodeToString(CustomMeta.serializer(), CustomMeta(id, name.trim().ifEmpty { "Voice $id" }, origin, note, consent = consent)))
+        changed()
+        return id
+    }
+
+    fun rename(id: String, name: String) {
+        val m = customMeta(id) ?: return
+        File(customDir(id), "meta.json").writeText(json.encodeToString(CustomMeta.serializer(), m.copy(name = name)))
+        changed()
+    }
+
+    fun deleteCustom(id: String) { customDir(id).deleteRecursively(); changed() }
+
+    fun referenceAudio(id: String): Audio = Wav.read(referenceFile(id))
+
+    /** The speaker embedding of a custom voice for one model (computed once, then cached). */
+    fun customEmbedding(id: String, bundle: String, engine: PocketTtsEngine): VoicePrompt.Embedding {
+        val f = embeddingFile(id, bundle)
+        if (f.exists()) {
+            val cached = runCatching { VoicePrompt.Embedding.load(f) }.getOrNull()
+            if (cached != null && cached.dim == engine.config.conditioningDim) return cached
+            // A backup may contain a cache made for an older or different model export.
+            // The WAV is the source of truth, so rebuild the cache for this installed model.
+            f.delete()
+        }
+        val emb = engine.encodeVoice(referenceAudio(id))
+        require(emb.dim == engine.config.conditioningDim) { "The voice encoder returned an incompatible embedding." }
+        emb.save(f)
+        return emb
+    }
+
+    // ------------------------------------------------------------------ listing
+
+    /**
+     * Voices usable with [bundle]: its downloaded built-ins, then every custom voice (custom
+     * voices need the model's voice encoder).
+     */
+    fun voicesFor(bundle: String, includeBuiltins: Boolean = true): List<VoiceEntry> {
+        val spec = Catalog.bundle(bundle) ?: return emptyList()
+        val builtins = if (includeBuiltins) spec.voices.filter { hasBuiltin(bundle, it.key) }.map {
+            VoiceEntry("b:${it.key}", it.label, true, "Built-in · ${it.gender}", it.gender)
+        } else emptyList()
+        if (!spec.canClone) return builtins
+        val custom = customMetas().map {
+            VoiceEntry("c:${it.id}", it.name, false, describe(it), null, it.createdAt)
+        }
+        return builtins + custom
+    }
+
+    fun displayName(id: String, bundle: String? = null): String = when {
+        id.startsWith("b:") -> {
+            val key = id.removePrefix("b:")
+            bundle?.let { Catalog.bundle(it)?.voice(key)?.label }
+                ?: Catalog.bundles.firstNotNullOfOrNull { it.voice(key) }?.label ?: key
+        }
+        id.startsWith("c:") -> customMeta(id.removePrefix("c:"))?.name ?: id
+        else -> id
+    }
+
+    fun exists(bundle: String, id: String): Boolean = when {
+        id.startsWith("b:") -> hasBuiltin(bundle, id.removePrefix("b:"))
+        id.startsWith("c:") -> Catalog.bundle(bundle)?.canClone == true && referenceFile(id.removePrefix("c:")).exists()
+        else -> false
+    }
+
+    private fun describe(m: CustomMeta) = when (m.origin) {
+        VoiceOrigin.RECORDED -> "Cloned from a recording"
+        VoiceOrigin.IMPORTED -> "Cloned from an audio file"
+        VoiceOrigin.LIBRARY -> "Cloned from Kyutai's voice library"
+        VoiceOrigin.REMIX -> "Remixed voice"
+        VoiceOrigin.BLEND -> "Blended voice"
+    } + if (m.note.isNotBlank()) " · ${m.note}" else ""
+
+    /** Prepares a clip for cloning: mono 24 kHz, trimmed, normalised, at most [maxSec] seconds. */
+    fun prepareReference(audio: Audio, maxSec: Double = 20.0): Audio {
+        require(maxSec in 1.0..20.0) { "Reference length must be between 1 and 20 seconds." }
+        var pcm = if (audio.sampleRate != 24000) AudioOps.resample(audio.samples, audio.sampleRate, 24000) else audio.samples
+        pcm = AudioOps.trimSilence(pcm, 24000)
+        if (pcm.size > maxSec * 24000) pcm = pcm.copyOf((maxSec * 24000).toInt())
+        return Audio(AudioOps.normalize(pcm, 0.9f), 24000)
+    }
+}
