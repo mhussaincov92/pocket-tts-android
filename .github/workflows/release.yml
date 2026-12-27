@@ -39,6 +39,20 @@ jobs:
         # POCKET_TTS_BUNDLE / POCKET_TTS_MODELS / POCKET_TTS_GOLDEN are unset.
         run: ./gradlew :core:test
 
+      - name: Validate release signing secrets
+        env:
+          KEYSTORE_BASE64: ${{ secrets.POCKET_TTS_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.POCKET_TTS_KEYSTORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.POCKET_TTS_KEY_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.POCKET_TTS_KEY_ALIAS }}
+        run: |
+          for name in KEYSTORE_BASE64 KEYSTORE_PASSWORD KEY_PASSWORD KEY_ALIAS EXPECTED_CERT_SHA256; do
+            if [ -z "${!name}" ]; then
+              echo "::error::A required APK signing secret is missing; see docs/RELEASE_SIGNING.md."
+              exit 1
+            fi
+          done
+
       - name: Decode the signing keystore
         env:
           KEYSTORE_BASE64: ${{ secrets.POCKET_TTS_KEYSTORE_BASE64 }}
