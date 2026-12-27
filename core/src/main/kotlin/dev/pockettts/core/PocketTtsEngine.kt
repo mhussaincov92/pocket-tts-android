@@ -100,7 +100,7 @@ class EngineOptions(
  * `mimi_encoder` (voice cloning) and `mimi_decoder` (latents -> 24 kHz audio).
  *
  * Thread-safe: synthesis calls are serialised by an internal lock. Audio is streamed while the
- * transformer runs on a background thread, and every call can be cancelled between frames.
+ * transformer runs on a background thread, and every call can be cancelled between sampler steps.
  */
 class PocketTtsEngine(val bundleDir: File, val options: EngineOptions = EngineOptions()) : Closeable {
     val config: BundleConfig = BundleConfig.load(File(bundleDir, "bundle.json"))
@@ -634,8 +634,6 @@ class PocketTtsEngine(val bundleDir: File, val options: EngineOptions = EngineOp
         tokenT.close()
         val emptySeq = emptyFloat(1, 0, latentDim.toLong())
         val emptyText = emptyFloat(1, 0, config.conditioningDim.toLong())
-        val sArr = Array(lsd) { floatTensor(floatArrayOf(it * dt), 1, 1) }
-        val tArr = Array(lsd) { floatTensor(floatArrayOf(it * dt + dt), 1, 1) }
         var state: Array<OnnxTensor>? = null
         try {
             val first = runLm(emptySeq, textEmb, voice.state)
@@ -660,15 +658,23 @@ class PocketTtsEngine(val bundleDir: File, val options: EngineOptions = EngineOp
                         x[i] = v
                     }
                     for (k in 0 until lsd) {
-                        val xt = floatTensor(x, 1, latentDim.toLong())
-                        val tf = System.nanoTime()
-                        lmFlow.run(mapOf("c" to out.conditioning, "s" to sArr[k], "t" to tArr[k], "x" to xt)).use { r ->
-                            flowNs.addAndGet(System.nanoTime() - tf)
-                            val v = (r.get(0) as OnnxTensor).floatBuffer
-                            for (i in 0 until latentDim) x[i] += v.get(i) * dt
+                        // Keep sampler memory constant even when an advanced user requests a
+                        // very large step count. Each step still costs one ONNX flow invocation.
+                        if (cancel.isCancelled) return
+                        floatTensor(floatArrayOf(k * dt), 1, 1).use { s ->
+                            floatTensor(floatArrayOf(k * dt + dt), 1, 1).use { t ->
+                                floatTensor(x, 1, latentDim.toLong()).use { xt ->
+                                    val tf = System.nanoTime()
+                                    lmFlow.run(mapOf("c" to out.conditioning, "s" to s, "t" to t, "x" to xt)).use { r ->
+                                        flowNs.addAndGet(System.nanoTime() - tf)
+                                        val v = (r.get(0) as OnnxTensor).floatBuffer
+                                        for (i in 0 until latentDim) x[i] += v.get(i) * dt
+                                    }
+                                }
+                            }
                         }
-                        xt.close()
                     }
+                    if (cancel.isCancelled) return
                     emit(x.copyOf())
                     cur = x
                 } finally {
@@ -678,7 +684,6 @@ class PocketTtsEngine(val bundleDir: File, val options: EngineOptions = EngineOp
         } finally {
             closeAll(state)
             textEmb.close(); emptySeq.close(); emptyText.close()
-            sArr.forEach { it.close() }; tArr.forEach { it.close() }
         }
     }
 
