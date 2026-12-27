@@ -404,6 +404,7 @@ class VoiceStore(private val context: Context) {
         originalRecording: Audio? = null,
         processingOptions: ReferenceAudioOptions? = null,
         conditioningInfo: VoiceConditioningInfo? = null,
+        conditioningEngine: PocketTtsEngine? = null,
     ): String {
         originalRecording?.let {
             require(it.durationSec in 0.5..20.5) { "The original recording must be between 0.5 and 20.5 seconds." }
@@ -416,25 +417,22 @@ class VoiceStore(private val context: Context) {
             if (bundle != null && embedding != null) {
                 embedding.save(embeddingFile(id, bundle))
                 conditioningInfo?.takeIf { it.bundle == bundle }?.let { info ->
-                    val modelDir = File(context.filesDir, "models/$bundle")
-                    val modelConfig = File(modelDir, "bundle.json")
-                    val encoderFile = listOf("mimi_encoder.onnx", "mimi_encoder_int8.onnx", "mimi_encoder_int4.onnx")
-                        .map { File(modelDir, it) }.firstOrNull { it.isFile }
-                    if (modelConfig.isFile && encoderFile != null) {
-                        val encoderId = "${bundle}:"+sha256(modelConfig)+":"+encoderFile.name+":"+
-                            encoderFile.length()+":"+encoderFile.lastModified()+":"+info.conditioningLimitFrames
-                        File(dir, "emb_${bundle}.json").writeText(
-                            json.encodeToString(
-                                EmbeddingCacheMetadata.serializer(),
-                                EmbeddingCacheMetadata(
-                                    bundle = bundle,
-                                    sourceFingerprint = sha256(referenceFile(id)),
-                                    encoderFingerprint = encoderId,
-                                    inputDurationSeconds = info.inputDurationSeconds,
-                                    embeddingFrames = info.embeddingFrames,
-                                    frameRate = info.frameRate,
-                                ),
-                            ),
+                    val encoder = conditioningEngine
+                    if (encoder != null && encoder.config.bundleName == bundle &&
+                        encoder.options.maxVoiceFrames == info.conditioningLimitFrames
+                    ) {
+                        val cacheFile = embeddingFile(id, bundle)
+                        val metadata = EmbeddingCacheMetadata(
+                            bundle = bundle,
+                            sourceFingerprint = sha256(referenceFile(id)),
+                            encoderFingerprint = encoderFingerprint(bundle, encoder),
+                            inputDurationSeconds = info.inputDurationSeconds,
+                            embeddingFrames = info.embeddingFrames,
+                            frameRate = info.frameRate,
+                            embeddingFingerprint = sha256(cacheFile),
+                        )
+                        embeddingMetadataFile(id, bundle).writeText(
+                            json.encodeToString(EmbeddingCacheMetadata.serializer(), metadata),
                         )
                     }
                 }
