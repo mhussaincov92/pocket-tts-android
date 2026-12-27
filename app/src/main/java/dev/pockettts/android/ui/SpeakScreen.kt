@@ -157,7 +157,7 @@ fun SpeakScreen(app: PocketApp, openModels: () -> Unit) {
                 },
                 label = { Text("Temperature") },
                 supportingText = { Text("0.3 is the tuned default. Higher values increase sampling variation and can make speech less stable. Any finite non-negative value can be entered.") },
-                isError = temperatureText.isNotEmpty() && temperatureText.toFloatOrNull()?.let { it.isFinite() && it >= 0f } != true,
+                isError = temperatureText.toFloatOrNull()?.let { it.isFinite() && it >= 0f } != true,
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                 modifier = Modifier.fillMaxWidth().testTag("speak-temperature"),
