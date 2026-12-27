@@ -38,6 +38,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
@@ -159,7 +160,7 @@ fun SpeakScreen(app: PocketApp, openModels: () -> Unit) {
                 isError = temperatureText.isNotEmpty() && temperatureText.toFloatOrNull()?.let { it.isFinite() && it >= 0f } != true,
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.fillMaxWidth().testTag("speak-temperature"),
             )
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
@@ -191,7 +192,7 @@ fun SpeakScreen(app: PocketApp, openModels: () -> Unit) {
                     isError = parsedSteps == null || parsedSteps <= 0,
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.fillMaxWidth().testTag("speak-lsd-steps"),
                 )
             }
             LabeledSlider("Speed", ui.speed, 0.5f..3f, { "%.2f×".format(it) }, { v -> vm.update { it.copy(speed = v) } },
