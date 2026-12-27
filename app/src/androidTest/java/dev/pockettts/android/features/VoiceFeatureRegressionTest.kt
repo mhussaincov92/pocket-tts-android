@@ -6,6 +6,11 @@ import androidx.test.platform.app.InstrumentationRegistry
 import dev.pockettts.android.data.Catalog
 import dev.pockettts.android.data.ModelStore
 import dev.pockettts.android.data.Prefs
+import dev.pockettts.android.data.ReferenceAudioOptions
+import dev.pockettts.android.data.ReferenceAudioProfile
+import dev.pockettts.android.data.ReferenceNormalisationMode
+import dev.pockettts.android.data.ReferenceAudioProcessor
+import dev.pockettts.android.data.VoiceConditioningInfo
 import dev.pockettts.android.data.VoiceOrigin
 import dev.pockettts.android.data.VoiceStore
 import dev.pockettts.android.engine.EngineManager
@@ -471,6 +476,146 @@ class VoiceFeatureRegressionTest {
         )
         assertEquals("Keep me", voices.customMeta(existing)!!.name)
         assertEquals(1, voices.customMetas().size)
+    }
+
+    @Test
+    fun referenceProcessorTrimsOnlyLongEdgeSilenceAndKeepsSourceUntouched() {
+        val sampleRate = 24_000
+        val sourceSamples = FloatArray(sampleRate * 4) { index ->
+            if (index < sampleRate || index >= sampleRate * 3) 0f
+            else (0.1 * sin(2.0 * PI * 440.0 * (index - sampleRate) / sampleRate)).toFloat()
+        }
+        val source = Audio(sourceSamples, sampleRate)
+        val before = source.samples.copyOf()
+        val result = ReferenceAudioProcessor.process(
+            source,
+            ReferenceAudioOptions(
+                trimSilence = true,
+                silenceThresholdDb = -40f,
+                minimumSilenceMs = 200,
+                retainedPaddingMs = 100,
+                normalise = false,
+            ),
+        )
+
+        assertEquals(4.0, result.sourceDurationSeconds, 0.001)
+        assertEquals(2.2, result.retainedDurationSeconds, 0.03)
+        assertEquals(24_000, result.audio.sampleRate)
+        assertTrue(before.contentEquals(source.samples))
+        assertEquals(0f, source.samples.first(), 0f)
+    }
+
+    @Test
+    fun referenceProcessorHonoursNormalisationModeAndMaximumDuration() {
+        val source = syntheticAudio(3.0)
+        val peak = ReferenceAudioProcessor.process(
+            source,
+            ReferenceAudioOptions(
+                trimSilence = false,
+                maxReferenceSeconds = 1.5,
+                normalise = true,
+                normalisationMode = ReferenceNormalisationMode.PEAK,
+            ),
+        )
+        assertEquals(1.5, peak.retainedDurationSeconds, 0.001)
+        assertEquals(0.9f, peak.audio.samples.maxOf { kotlin.math.abs(it) }, 0.0001f)
+
+        val average = ReferenceAudioProcessor.process(
+            source,
+            ReferenceAudioOptions(
+                trimSilence = false,
+                maxReferenceSeconds = 3.0,
+                normalise = true,
+                normalisationMode = ReferenceNormalisationMode.AVERAGE,
+            ),
+        )
+        val rms = kotlin.math.sqrt(average.audio.samples.map { it.toDouble() * it.toDouble() }.average())
+        assertTrue("Average normalisation should move RMS towards its target.", kotlin.math.abs(rms - 0.12) < 0.02)
+    }
+
+    @Test
+    fun referenceProfilesAreStartingPointsAndCustomValuesRemainEditable() {
+        val defaults = ReferenceAudioOptions()
+        val original = defaults.withProfile(ReferenceAudioProfile.ORIGINAL)
+        assertFalse(original.trimSilence)
+        assertFalse(original.normalise)
+        assertFalse(original.noiseReductionEnabled)
+        assertFalse(original.enhancementEnabled)
+
+        val enhanced = defaults.withProfile(ReferenceAudioProfile.ENHANCED)
+        assertTrue(enhanced.trimSilence)
+        assertTrue(enhanced.normalise)
+        assertTrue(enhanced.noiseReductionEnabled)
+        assertTrue(enhanced.enhancementEnabled)
+
+        val custom = enhanced.copy(profile = ReferenceAudioProfile.CUSTOM, trimSilence = false, noiseReductionStrength = 0.2f)
+        assertEquals(ReferenceAudioProfile.CUSTOM, custom.profile)
+        assertFalse(custom.trimSilence)
+        assertEquals(0.2f, custom.noiseReductionStrength, 0f)
+    }
+
+    @Test
+    fun conditioningAndReferenceOptionsPersistPerModel() {
+        val options = ReferenceAudioOptions().copy(
+            trimSilence = false,
+            normalise = false,
+            noiseReductionEnabled = true,
+            noiseReductionStrength = 0.35f,
+        )
+        prefs.setReferenceProcessingOptions("en-test", options)
+        prefs.setConditioningMaxSeconds("en-test", 12.0)
+        prefs.setConditioningCacheEnabled("en-test", false)
+
+        val reloaded = Prefs(context)
+        assertEquals(options, reloaded.referenceProcessingOptions("en-test"))
+        assertEquals(12.0, reloaded.conditioningMaxSeconds("en-test"), 0.001)
+        assertEquals(150, reloaded.conditioningMaxFrames("en-test", 12.5))
+        assertFalse(reloaded.conditioningCacheEnabled("en-test"))
+    }
+
+    @Test
+    fun reprocessingUsesPreservedSourceAndInvalidatesSavedModelEmbedding() {
+        val bundle = Catalog.bundles.first { it.canClone }.id
+        val original = syntheticAudio(2.0)
+        val reference = syntheticAudio(2.0)
+        val fakeEmbedding = VoicePrompt.Embedding(4, 4, FloatArray(16) { it / 100f })
+        val id = voices.createCustom(
+            name = "Reprocess fixture",
+            origin = VoiceOrigin.IMPORTED,
+            note = "Original must survive",
+            reference = reference,
+            consent = true,
+            bundle = bundle,
+            embedding = fakeEmbedding,
+            originalRecording = original,
+            processingOptions = ReferenceAudioOptions(),
+        )
+        assertTrue(voices.cachedEmbeddingBundles(id).contains(bundle))
+        val originalBefore = voices.originalRecordingAudio(id)!!.samples.copyOf()
+
+        val newOptions = ReferenceAudioOptions(
+            profile = ReferenceAudioProfile.CUSTOM,
+            maxReferenceSeconds = 1.5,
+            trimSilence = false,
+            normalise = false,
+        )
+        val result = voices.reprocessCustomVoice(id, newOptions)
+
+        assertEquals(1.5, result.retainedDurationSeconds, 0.001)
+        assertEquals(1.5, voices.referenceAudio(id).durationSec, 0.001)
+        assertTrue(originalBefore.contentEquals(voices.originalRecordingAudio(id)!!.samples))
+        assertFalse(voices.cachedEmbeddingBundles(id).contains(bundle))
+        assertEquals(newOptions, voices.customMeta(id)!!.processingOptions)
+    }
+
+    @Test
+    fun legacyVoiceWithoutOriginalCannotBeReprocessed() {
+        val id = createVoice()
+        val failure = runCatching {
+            voices.reprocessCustomVoice(id, ReferenceAudioOptions())
+        }.exceptionOrNull()
+        assertNotNull(failure)
+        assertTrue(failure!!.message.orEmpty().contains("no preserved source recording"))
     }
 
     private fun createVoice(
