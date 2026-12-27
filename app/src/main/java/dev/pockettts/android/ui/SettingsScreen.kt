@@ -115,7 +115,7 @@ fun SettingsScreen(app: PocketApp) {
                 isError = parsedTemperature?.let { it.isFinite() && it >= 0f } != true,
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.fillMaxWidth().testTag("system-temperature"),
             )
             val customLsdEnabled = remember(prefsRev) { app.prefs.systemLsdStepsEnabled }
             Row(verticalAlignment = Alignment.CenterVertically) {
