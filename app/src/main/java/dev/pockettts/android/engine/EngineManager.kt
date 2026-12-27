@@ -5,6 +5,7 @@ import dev.pockettts.android.data.Catalog
 import dev.pockettts.android.data.ModelStore
 import dev.pockettts.android.data.Prefs
 import dev.pockettts.android.data.VoiceStore
+import dev.pockettts.android.data.VoiceSettingsRepository
 import dev.pockettts.core.BundleConfig
 import dev.pockettts.core.EngineOptions
 import dev.pockettts.core.PocketTtsEngine
@@ -26,6 +27,7 @@ class EngineManager(
     private val models: ModelStore,
     private val voices: VoiceStore,
     private val prefs: Prefs,
+    private val voiceSettings: VoiceSettingsRepository = prefs,
 ) {
     private class Loaded(val engine: PocketTtsEngine) {
         val voices = object : LinkedHashMap<String, PocketTtsEngine.ConditionedVoice>(4, 0.75f, true) {
@@ -108,7 +110,7 @@ class EngineManager(
             require(models.isInstalled(bundle)) { "Model $bundle is not installed" }
             val modelConfig = BundleConfig.load(File(models.dir(bundle), "bundle.json"))
             val opts = EngineOptions(
-                maxVoiceFrames = prefs.conditioningMaxFrames(bundle, modelConfig.frameRate),
+                maxVoiceFrames = voiceSettings.conditioningMaxFrames(bundle, modelConfig.frameRate),
                 lmThreads = prefs.lmThreads.coerceIn(1, 8),
                 decoderThreads = 2,
                 decoderPrecision = if (prefs.int8Decoder) EngineOptions.Precision.INT8 else EngineOptions.Precision.FP32,
@@ -162,7 +164,7 @@ class EngineManager(
                         f.exists() -> VoicePrompt.State.load(f)
                         voices.builtinClip(bundle, key) != null -> voices.builtinClipPrompt(
                             bundle, key, eng,
-                            useCache = prefs.conditioningCacheEnabled(bundle),
+                            useCache = voiceSettings.conditioningCacheEnabled(bundle),
                         )
                         else -> error("Voice $key is not downloaded for $bundle")
                     }
