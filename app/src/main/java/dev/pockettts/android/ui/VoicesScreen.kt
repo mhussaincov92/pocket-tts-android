@@ -433,12 +433,11 @@ fun VoicesScreen(app: PocketApp, openModels: () -> Unit) {
                                     busyKey = "reprocess-$id"
                                     scope.launch {
                                         try {
-                                            app.engines.cancelCurrent()
-                                            app.engines.forgetVoice(id)
                                             val result = withContext(Dispatchers.IO) {
-                                                app.voices.reprocessCustomVoice(m.id, processingOptions)
+                                                app.engines.withVoiceMaintenance(id) {
+                                                    app.voices.reprocessCustomVoice(m.id, processingOptions)
+                                                }
                                             }
-                                            app.engines.forgetVoice(id)
                                             message = "Reference reprocessed. ${"%.1f".format(result.retainedDurationSeconds)} seconds retained. Old embeddings for every model were removed and will be rebuilt when each model next needs this voice."
                                         } catch (e: Throwable) {
                                             message = "Reprocessing failed: ${e.message}"
