@@ -4,10 +4,10 @@ import android.content.Context
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.test.assertDoesNotExist
 import androidx.compose.ui.test.assertExists
+import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.isToggleable
 import androidx.compose.ui.test.onAllNodes
 import androidx.compose.ui.test.onNodeWithText
-import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performClick
@@ -32,9 +32,9 @@ import org.junit.Test
 import org.junit.runner.RunWith
 
 /**
- * Compose-level checks for this fork's new voice-library controls.
- * No model is downloaded and no speech engine is invoked; an installed marker is enough to
- * exercise the voice-management screen with a real catalogue entry.
+ * Compose-level checks for this fork's voice-library and speech-generation controls.
+ * No model is downloaded and no audio synthesis is invoked; an installed marker is enough to
+ * render the Speak playground and exercise its accessible numeric settings.
  */
 @RunWith(AndroidJUnit4::class)
 class VoiceFeatureUiRegressionTest {
