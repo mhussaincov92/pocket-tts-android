@@ -176,19 +176,19 @@ fun SpeakScreen(app: PocketApp, openModels: () -> Unit) {
                 )
             }
             if (ui.customLsdSteps) {
-                val parsedSteps = lsdText.toIntOrNull()
+                val parsedSteps = lsdText.toLongOrNull()
                 OutlinedTextField(
                     value = lsdText,
                     onValueChange = { raw ->
                         if (raw.all { it in '0'..'9' }) {
                             lsdText = raw
-                            raw.toIntOrNull()?.takeIf { it > 0 }?.let { value ->
+                            raw.toLongOrNull()?.takeIf { it > 0L }?.let { value ->
                                 vm.update { it.copy(lsdSteps = value) }
                             }
                         }
                     },
                     label = { Text("Sampler steps (LSD)") },
-                    supportingText = { Text("Any positive whole number up to the integer limit, with no smaller app-set ceiling. Every step adds another flow-model pass, so high values can take a very long time without improving quality. Extremely high counts can exceed the useful resolution of the 32-bit floating-point sampler time values. Stop cancels between steps.") },
+                    supportingText = { Text("Any positive signed 64-bit whole number, with no smaller app-set ceiling. Every step adds another flow-model pass, so high values can take a very long time without improving quality. Extremely high counts can exceed the useful resolution of the 32-bit floating-point sampler time values. Stop cancels between steps.") },
                     isError = parsedSteps == null || parsedSteps <= 0,
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
