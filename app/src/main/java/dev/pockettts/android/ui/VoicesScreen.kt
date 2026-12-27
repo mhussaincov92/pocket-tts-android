@@ -58,6 +58,8 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
@@ -174,7 +176,13 @@ fun VoicesScreen(app: PocketApp, openModels: () -> Unit) {
     LazyColumn(Modifier.fillMaxSize(), contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp)) {
         item {
             Picker("Model", installed, installed.first { it.id == b }, { it.title }, { bundle = it.id })
-            message?.let { Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(top = 8.dp)) }
+            message?.let {
+                Text(
+                    it,
+                    style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.padding(top = 8.dp).semantics { liveRegion = LiveRegionMode.Polite },
+                )
+            }
             OutlinedButton(
                 onClick = { importBackup.launch(arrayOf("application/zip", "application/octet-stream")) },
                 enabled = busyKey == null,
@@ -477,6 +485,7 @@ fun VoicesScreen(app: PocketApp, openModels: () -> Unit) {
                                 onClick = {
                                     menu = false
                                     busyKey = id
+                                    message = "Rebuilding the speaker representation for ${spec.title}. If this voice is speaking, that utterance will stop before its cache is refreshed."
                                     scope.launch {
                                         try {
                                             withContext(Dispatchers.IO) { app.engines.recondition(b, id) }
@@ -501,6 +510,7 @@ fun VoicesScreen(app: PocketApp, openModels: () -> Unit) {
                                 onClick = {
                                     menu = false
                                     busyKey = "reprocess-$id"
+                                    message = "Reprocessing the preserved original recording for ${m.name}. If this voice is speaking, that utterance will stop before its reference is replaced."
                                     scope.launch {
                                         try {
                                             val result = withContext(Dispatchers.IO) {
@@ -590,6 +600,7 @@ fun VoicesScreen(app: PocketApp, openModels: () -> Unit) {
                     onClick = {
                         deleting = null
                         busyKey = "delete-$id"
+                        message = "Deleting ${app.voices.displayName("c:$id")} after any active speech using that voice has stopped."
                         scope.launch {
                             try {
                                 withContext(Dispatchers.IO) {
