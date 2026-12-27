@@ -39,6 +39,9 @@ class VoiceConditioningManager(private val voices: VoiceStore) {
     fun info(voiceId: String, bundle: String): VoiceStore.EmbeddingCacheMetadata? =
         voices.embeddingInfo(voiceId, bundle)
 
+    fun reprocessFromOriginal(voiceId: String, options: ReferenceAudioOptions): ReferenceAudioResult =
+        voices.reprocessCustomVoice(voiceId, options)
+
     fun encoderFingerprint(bundle: String, engine: PocketTtsEngine): String =
         voices.conditioningEncoderFingerprint(bundle, engine)
 }
