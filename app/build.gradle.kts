@@ -29,7 +29,7 @@ android {
     compileSdk = 36
 
     defaultConfig {
-        applicationId = "dev.pockettts.android"
+        applicationId = "io.github.mhussaincov92.pockettts"
         minSdk = 26
         targetSdk = 36
         versionCode = 2
