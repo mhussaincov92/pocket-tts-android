@@ -405,6 +405,7 @@ class VoiceStore(private val context: Context) {
         processingOptions: ReferenceAudioOptions? = null,
         conditioningInfo: VoiceConditioningInfo? = null,
         conditioningEngine: PocketTtsEngine? = null,
+        cacheEmbedding: Boolean = true,
     ): String {
         originalRecording?.let {
             require(it.durationSec in 0.5..20.5) { "The original recording must be between 0.5 and 20.5 seconds." }
@@ -415,13 +416,14 @@ class VoiceStore(private val context: Context) {
             Wav.write(referenceFile(id), reference)
             originalRecording?.let { Wav.write(originalRecordingFile(id), it) }
             if (bundle != null && embedding != null) {
-                embedding.save(embeddingFile(id, bundle))
+                val cacheFile = embeddingFile(id, bundle)
+                if (cacheEmbedding) embedding.save(cacheFile)
+                else cacheFile.delete()
                 conditioningInfo?.takeIf { it.bundle == bundle }?.let { info ->
                     val encoder = conditioningEngine
-                    if (encoder != null && encoder.config.bundleName == bundle &&
+                    if (encoder != null && encoder.bundleDir.name == bundle &&
                         encoder.options.maxVoiceFrames == info.conditioningLimitFrames
                     ) {
-                        val cacheFile = embeddingFile(id, bundle)
                         val metadata = EmbeddingCacheMetadata(
                             bundle = bundle,
                             sourceFingerprint = sha256(referenceFile(id)),
@@ -429,7 +431,7 @@ class VoiceStore(private val context: Context) {
                             inputDurationSeconds = info.inputDurationSeconds,
                             embeddingFrames = info.embeddingFrames,
                             frameRate = info.frameRate,
-                            embeddingFingerprint = sha256(cacheFile),
+                            embeddingFingerprint = cacheFile.takeIf { cacheEmbedding && it.isFile }?.let(::sha256),
                         )
                         embeddingMetadataFile(id, bundle).writeText(
                             json.encodeToString(EmbeddingCacheMetadata.serializer(), metadata),
