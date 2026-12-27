@@ -11,9 +11,11 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -26,6 +28,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -91,14 +95,56 @@ fun SettingsScreen(app: PocketApp) {
             }
         }
 
-        SectionTitle("Screen reader tuning")
+        SectionTitle("Speech generation")
         SectionCard {
-            val rate = remember(prefsRev) { app.prefs.systemRateScale }
-            LabeledSlider("Extra speed", rate, 0.5f..2.5f, { "%.2f×".format(it) }, { app.prefs.systemRateScale = (it * 20).roundToInt() / 20f },
-                help = "Multiplies the speech rate set in Android or TalkBack. Pitch-preserving.")
-            val temp = remember(prefsRev) { app.prefs.systemTemperature }
-            LabeledSlider("Temperature", temp, 0f..1f, { "%.2f".format(it) }, { app.prefs.systemTemperature = (it * 20).roundToInt() / 20f },
-                help = "Lower is steadier and more monotone; 0.3 is the model default.")
+            var temperatureText by remember(prefsRev) { mutableStateOf(app.prefs.systemTemperature.toString()) }
+            val parsedTemperature = temperatureText.toFloatOrNull()
+            OutlinedTextField(
+                value = temperatureText,
+                onValueChange = { raw ->
+                    if (raw.isEmpty() || raw.matches(Regex("""\d*\.?\d*"""))) {
+                        temperatureText = raw
+                        raw.toFloatOrNull()?.takeIf { it.isFinite() && it >= 0f }?.let { app.prefs.systemTemperature = it }
+                    }
+                },
+                label = { Text("Temperature") },
+                supportingText = { Text("0.3 is the current default. Higher values increase sampling variation and may make speech less stable. Any finite non-negative value can be entered.") },
+                isError = temperatureText.isNotEmpty() && parsedTemperature?.let { it.isFinite() && it >= 0f } != true,
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                modifier = Modifier.fillMaxWidth(),
+            )
+            val customLsdEnabled = remember(prefsRev) { app.prefs.systemLsdStepsEnabled }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Override model sampler steps (LSD)")
+                    Text("Off uses the selected model's own default. On lets you enter a custom step count.", style = MaterialTheme.typography.bodySmall)
+                }
+                Switch(
+                    checked = customLsdEnabled,
+                    onCheckedChange = { app.prefs.systemLsdStepsEnabled = it },
+                    modifier = Modifier.testTag("system-lsd-override"),
+                )
+            }
+            if (customLsdEnabled) {
+                var lsdText by remember(prefsRev) { mutableStateOf(app.prefs.systemLsdSteps.toString()) }
+                val parsedSteps = lsdText.toIntOrNull()
+                OutlinedTextField(
+                    value = lsdText,
+                    onValueChange = { raw ->
+                        if (raw.all { it.isDigit() }) {
+                            lsdText = raw
+                            raw.toIntOrNull()?.takeIf { it > 0 }?.let { app.prefs.systemLsdSteps = it }
+                        }
+                    },
+                    label = { Text("Sampler steps (LSD)") },
+                    supportingText = { Text("Enter any positive whole number. There is no app-imposed upper limit; very high values can take a very long time and may not improve quality. Stop speech to cancel between steps.") },
+                    isError = parsedSteps == null || parsedSteps <= 0,
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    modifier = Modifier.fillMaxWidth().testTag("system-lsd-steps"),
+                )
+            }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text("Consistent delivery")
@@ -106,6 +152,13 @@ fun SettingsScreen(app: PocketApp) {
                 }
                 Switch(checked = remember(prefsRev) { app.prefs.systemDeterministic }, onCheckedChange = { app.prefs.systemDeterministic = it })
             }
+        }
+
+        SectionTitle("Screen reader tuning")
+        SectionCard {
+            val rate = remember(prefsRev) { app.prefs.systemRateScale }
+            LabeledSlider("Extra speed", rate, 0.5f..2.5f, { "%.2f×".format(it) }, { app.prefs.systemRateScale = (it * 20).roundToInt() / 20f },
+                help = "Multiplies the speech rate set in Android or TalkBack. Pitch-preserving.")
         }
 
         SectionTitle("Performance")
