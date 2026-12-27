@@ -49,7 +49,7 @@ class VoiceLab(private val app: PocketApp) {
         // to mono by AudioDecoder; this preserves its samples before app-side trimming/resampling.
         val maxSamples = (maxReferenceSeconds * audio.sampleRate).toInt()
         val original = Audio(audio.samples.copyOf(minOf(audio.samples.size, maxSamples)), audio.sampleRate)
-        val options = app.prefs.referenceProcessingOptions().copy(maxReferenceSeconds = maxReferenceSeconds)
+        val options = app.voiceSettings.referenceProcessingOptions().copy(maxReferenceSeconds = maxReferenceSeconds)
         val prepared = app.voices.prepareReference(original, options)
         val ref = prepared.audio
         require(ref.durationSec >= 1.0) { "Need at least 1 second of speech (got ${"%.1f".format(ref.durationSec)} s)." }
@@ -119,7 +119,7 @@ class VoiceLab(private val app: PocketApp) {
         val note = "${app.voices.displayName(a)} ${(100 - weightOfB * 100).toInt()}% + ${app.voices.displayName(b)} ${(weightOfB * 100).toInt()}%"
         val maxSamples = minOf(spoken.samples.size, spoken.sampleRate * 20)
         val original = Audio(spoken.samples.copyOf(maxSamples), spoken.sampleRate)
-        val options = app.prefs.referenceProcessingOptions()
+        val options = app.voiceSettings.referenceProcessingOptions()
         val processed = app.voices.prepareReference(original, options)
         val info = VoiceConditioningInfo(
             bundle, mixed.frames / eng.config.frameRate, mixed.frames,
@@ -165,6 +165,6 @@ class VoiceLab(private val app: PocketApp) {
             originalRecording = draft.originalRecording,
             processingOptions = draft.processingOptions,
             conditioningInfo = draft.conditioningInfo,
-            cacheEmbedding = app.prefs.conditioningCacheEnabled(draft.bundle),
+            cacheEmbedding = app.voiceSettings.conditioningCacheEnabled(draft.bundle),
         )
 }
