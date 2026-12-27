@@ -35,6 +35,9 @@ object ReferenceAudioProcessor {
                 pcm, MODEL_SAMPLE_RATE, options.silenceThresholdDb,
                 options.minimumSilenceMs, options.retainedPaddingMs,
             )
+            require(pcm.isNotEmpty()) {
+                "No audio rose above the silence threshold. Lower the threshold or turn off silence trimming."
+            }
         }
         val maxSamples = (options.maxReferenceSeconds * MODEL_SAMPLE_RATE).toInt()
         if (pcm.size > maxSamples) pcm = pcm.copyOf(maxSamples)
@@ -84,7 +87,7 @@ object ReferenceAudioProcessor {
                 lastActive = frame
             }
         }
-        if (firstActive < 0) return input
+        if (firstActive < 0) return FloatArray(0)
         val leadingSamples = firstActive * frameSamples
         val lastActiveEnd = min(input.size, (lastActive + 1) * frameSamples)
         val trailingSamples = input.size - lastActiveEnd
