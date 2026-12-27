@@ -62,7 +62,16 @@ Use that file's contents as the `POCKET_TTS_KEYSTORE_BASE64` secret value, then 
 Remove-Item $encodedFile -Force
 ```
 
-The Base64 text is still secret material: anyone who obtains it can reconstruct the keystore. Do not put it in a normal text file, email, source control, or chat. A safer automated alternative is GitHub CLI's `gh secret set POCKET_TTS_KEYSTORE_BASE64 --repo mhussaincov92/pocket-tts-android < <file>` stdin flow, using the temporary file as standard input.
+The Base64 text is still secret material: anyone who obtains it can reconstruct the keystore. Do not put it in a normal text file, email, source control, or chat. With GitHub CLI installed and authenticated (`gh auth login`), PowerShell can send the temporary file to GitHub CLI without placing its contents in command arguments:
+
+```powershell
+$ghCommand = 'gh secret set POCKET_TTS_KEYSTORE_BASE64 --repo mhussaincov92/pocket-tts-android < "' + $encodedFile + '"'
+cmd.exe /d /c $ghCommand
+if ($LASTEXITCODE -ne 0) { throw "GitHub CLI could not save the keystore secret." }
+Remove-Item $encodedFile -Force
+```
+
+This sends the file as standard input. Do not run this until GitHub CLI is authenticated to the account that owns the repository.
 
 ## 3. How the release workflow uses the secrets
 
