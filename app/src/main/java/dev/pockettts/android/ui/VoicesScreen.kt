@@ -64,7 +64,6 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
 import dev.pockettts.android.PocketApp
 import dev.pockettts.android.data.Catalog
-import dev.pockettts.android.data.ReferenceAudioOptions
 import dev.pockettts.android.data.ReferenceAudioProfile
 import dev.pockettts.core.BundleConfig
 import dev.pockettts.android.data.ReferenceNormalisationMode
@@ -538,7 +537,7 @@ private fun VoiceSettingsToggle(
         Switch(
             checked = checked,
             onCheckedChange = onCheckedChange,
-            modifier = Modifier.semantics { contentDescription = accessibleName },
+            modifier = Modifier.semantics { contentDescription = "$"+"{accessibleName}. $"+"{explanation}" },
         )
     }
 }
