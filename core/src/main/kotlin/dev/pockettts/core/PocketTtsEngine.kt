@@ -70,6 +70,9 @@ data class SynthesisParams(
         require(firstChunkFrames > 0 && maxChunkFrames > 0) {
             "Audio packet and decoder batch frame counts must be positive."
         }
+        require(firstChunkFrames <= maxChunkFrames) {
+            "The first audio packet cannot be larger than the maximum decoder batch."
+        }
         require(playbackRate.isFinite() && playbackRate > 0f) {
             "Playback rate must be a finite positive number."
         }
