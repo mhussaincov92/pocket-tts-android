@@ -150,7 +150,10 @@ class EngineManager(
                     val f = voices.builtinFile(bundle, key)
                     when {
                         f.exists() -> VoicePrompt.State.load(f)
-                        voices.builtinClip(bundle, key) != null -> voices.builtinClipPrompt(bundle, key, eng)
+                        voices.builtinClip(bundle, key) != null -> voices.builtinClipPrompt(
+                            bundle, key, eng,
+                            useCache = prefs.conditioningCacheEnabled(bundle),
+                        )
                         else -> error("Voice $key is not downloaded for $bundle")
                     }
                 }
