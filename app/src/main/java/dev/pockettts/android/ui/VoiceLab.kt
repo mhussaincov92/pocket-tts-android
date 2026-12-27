@@ -49,7 +49,7 @@ class VoiceLab(private val app: PocketApp) {
         // to mono by AudioDecoder; this preserves its samples before app-side trimming/resampling.
         val maxSamples = (maxReferenceSeconds * audio.sampleRate).toInt()
         val original = Audio(audio.samples.copyOf(minOf(audio.samples.size, maxSamples)), audio.sampleRate)
-        val options = app.prefs.referenceProcessingOptions(bundle).copy(maxReferenceSeconds = maxReferenceSeconds)
+        val options = app.prefs.referenceProcessingOptions().copy(maxReferenceSeconds = maxReferenceSeconds)
         val prepared = app.voices.prepareReference(original, options)
         val ref = prepared.audio
         require(ref.durationSec >= 1.0) { "Need at least 1 second of speech (got ${"%.1f".format(ref.durationSec)} s)." }
