@@ -183,6 +183,7 @@ class VoiceStore(private val context: Context) {
         val voice: CustomMeta,
         val embeddingBundles: List<String>,
         val hasOriginalRecording: Boolean = false,
+        val embeddingMetadataBundles: List<String> = emptyList(),
     )
 
     /** Writes a portable .pocketvoice ZIP containing the prepared reference, optional source WAV, metadata and embeddings. */
@@ -195,12 +196,24 @@ class VoiceStore(private val context: Context) {
             val bundle = file.name.removePrefix("emb_").removeSuffix(".safetensors")
             if (Catalog.bundle(bundle)?.canClone == true && file.isFile) bundle to file else null
         }.sortedBy { it.first }
+        val embeddingMetadata = embeddings.mapNotNull { (bundle, tensorFile) ->
+            val metadataFile = embeddingMetadataFile(id, bundle)
+            val metadata = runCatching {
+                json.decodeFromString(EmbeddingCacheMetadata.serializer(), metadataFile.readText())
+            }.getOrNull()
+            if (metadata != null &&
+                metadata.bundle == bundle &&
+                metadata.sourceFingerprint == sha256(reference) &&
+                metadata.embeddingFingerprint == sha256(tensorFile)
+            ) bundle to metadataFile else null
+        }
         val manifest = BackupManifest(
             format = "pocket-tts-voice",
-            version = 2,
+            version = 3,
             voice = meta,
             embeddingBundles = embeddings.map { it.first },
             hasOriginalRecording = originalRecording != null,
+            embeddingMetadataBundles = embeddingMetadata.map { it.first },
         )
         ZipOutputStream(output.buffered()).use { zip ->
             zip.putNextEntry(ZipEntry("manifest.json"))
@@ -215,6 +228,7 @@ class VoiceStore(private val context: Context) {
             addFile("reference.wav", reference)
             originalRecording?.let { addFile("original.wav", it) }
             embeddings.forEach { (bundle, file) -> addFile("embeddings/$bundle.safetensors", file) }
+            embeddingMetadata.forEach { (bundle, file) -> addFile("embeddings/$bundle.json", file) }
         }
     }
 
@@ -229,14 +243,14 @@ class VoiceStore(private val context: Context) {
                 while (true) {
                     val entry = zip.nextEntry ?: break
                     entryCount++
-                    require(entryCount <= 64) { "The backup contains too many files." }
+                    require(entryCount <= 128) { "The backup contains too many files." }
                     if (entry.isDirectory) {
                         zip.closeEntry()
                         continue
                     }
                     val name = entry.name
                     val safe = name == "manifest.json" || name == "reference.wav" || name == "original.wav" ||
-                        Regex("embeddings/[A-Za-z0-9_.-]+\\.safetensors").matches(name)
+                        Regex("embeddings/[A-Za-z0-9_.-]+\\.(safetensors|json)").matches(name)
                     require(safe) { "The backup contains an unsupported file: $name" }
                     require(name !in extracted) { "The backup contains a duplicate file: $name" }
                     val target = File(staging, name).apply { parentFile?.mkdirs() }
@@ -263,7 +277,7 @@ class VoiceStore(private val context: Context) {
             val reference = extracted["reference.wav"] ?: error("The backup is missing its original recording.")
             require(manifestFile.length() <= 256L * 1024) { "The backup manifest is too large." }
             val manifest = json.decodeFromString(BackupManifest.serializer(), manifestFile.readText())
-            require(manifest.format == "pocket-tts-voice" && manifest.version in 1..2) {
+            require(manifest.format == "pocket-tts-voice" && manifest.version in 1..3) {
                 "This Pocket TTS voice backup version is not supported."
             }
             // Version 1 backups contain only the prepared reference. Never pretend that it is
@@ -273,8 +287,16 @@ class VoiceStore(private val context: Context) {
             require(manifest.embeddingBundles.distinct().size == manifest.embeddingBundles.size) {
                 "The backup lists the same model embedding more than once."
             }
+            require(manifest.embeddingMetadataBundles.size <= 62 &&
+                manifest.embeddingMetadataBundles.distinct().size == manifest.embeddingMetadataBundles.size &&
+                manifest.embeddingMetadataBundles.all { it in manifest.embeddingBundles } &&
+                (manifest.version >= 3 || manifest.embeddingMetadataBundles.isEmpty())
+            ) {
+                "The backup lists invalid embedding metadata entries."
+            }
             val expectedEntries = setOf("manifest.json", "reference.wav") +
                 manifest.embeddingBundles.map { "embeddings/$it.safetensors" } +
+                manifest.embeddingMetadataBundles.map { "embeddings/$it.json" } +
                 if (hasOriginalRecording) setOf("original.wav") else emptySet()
             require(extracted.keys == expectedEntries) { "The backup contents do not match its manifest." }
 
@@ -286,12 +308,33 @@ class VoiceStore(private val context: Context) {
                 require(sourceAudio.durationSec in 0.5..20.5) { "The original recording has an unsupported length." }
                 source
             } else null
-            for (bundle in manifest.embeddingBundles) {
+            val validatedEmbeddings = manifest.embeddingBundles.associateWith { bundle ->
                 require(Catalog.bundle(bundle)?.canClone == true) { "The backup contains an embedding for an unsupported model: $bundle" }
                 val embeddingFile = extracted.getValue("embeddings/$bundle.safetensors")
                 val embedding = VoicePrompt.Embedding.load(embeddingFile)
                 require(embedding.frames in 1..512 && embedding.dim in 1..4096) {
                     "The saved embedding for $bundle is invalid."
+                }
+                embedding
+            }
+            for (bundle in manifest.embeddingMetadataBundles) {
+                val metadataFile = extracted.getValue("embeddings/$bundle.json")
+                require(metadataFile.length() <= 256L * 1024) { "Embedding metadata for $bundle is too large." }
+                val metadata = json.decodeFromString(EmbeddingCacheMetadata.serializer(), metadataFile.readText())
+                val embeddingFile = extracted.getValue("embeddings/$bundle.safetensors")
+                val embedding = validatedEmbeddings.getValue(bundle)
+                require(
+                    metadata.bundle == bundle &&
+                        metadata.sourceFingerprint == sha256(reference) &&
+                        metadata.embeddingFingerprint == sha256(embeddingFile) &&
+                        metadata.embeddingFrames == embedding.frames &&
+                        metadata.encoderFingerprint.isNotBlank() &&
+                        metadata.inputDurationSeconds.isFinite() &&
+                        metadata.inputDurationSeconds > 0.0 &&
+                        metadata.frameRate.isFinite() &&
+                        metadata.frameRate > 0.0
+                ) {
+                    "Embedding metadata for $bundle does not match the backup contents."
                 }
             }
 
@@ -305,6 +348,10 @@ class VoiceStore(private val context: Context) {
                 manifest.embeddingBundles.forEach { bundle ->
                     extracted.getValue("embeddings/$bundle.safetensors")
                         .copyTo(File(destination, "emb_$bundle.safetensors"))
+                }
+                manifest.embeddingMetadataBundles.forEach { bundle ->
+                    extracted.getValue("embeddings/$bundle.json")
+                        .copyTo(embeddingMetadataFile(id, bundle))
                 }
                 val importedMeta = manifest.voice.copy(
                     id = id,
