@@ -321,6 +321,29 @@ class VoiceFeatureRegressionTest {
         assertImportRejected(zip(*entries.toTypedArray()), "too many files")
     }
 
+
+    @Test
+    fun importRejectsSingleExpandedEntryOver32MiB() {
+        val oversized = ByteArray(32 * 1024 * 1024 + 1)
+        assertImportRejected(zip(
+            "manifest.json" to manifest(),
+            "reference.wav" to oversized,
+        ), "too large to import safely")
+    }
+
+    @Test
+    fun importRejectsTotalExpandedArchiveOver64MiB() {
+        val models = Catalog.bundles.filter { it.canClone }.take(2).map { it.id }
+        assertEquals("The catalogue must supply two clone-capable models for this fixture", 2, models.size)
+        val largeEntry = ByteArray(22 * 1024 * 1024)
+        assertImportRejected(zip(
+            "manifest.json" to manifest(bundles = models),
+            "reference.wav" to largeEntry,
+            "embeddings/${models[0]}.safetensors" to largeEntry,
+            "embeddings/${models[1]}.safetensors" to largeEntry,
+        ), "too large to import safely")
+    }
+
     @Test
     fun failedImportDoesNotOverwriteOrRemoveAnExistingVoice() {
         val existing = createVoice(name = "Keep me")
