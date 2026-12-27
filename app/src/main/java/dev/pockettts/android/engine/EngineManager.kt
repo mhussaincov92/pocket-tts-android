@@ -74,7 +74,7 @@ class EngineManager(
     fun <T> withVoiceMaintenance(voiceId: String, operation: () -> T): T {
         maintenanceLock.withLock {
             check(voicesUnderMaintenance.add(voiceId)) { "This voice is already being updated." }
-            current?.cancel()
+            if ((activeVoiceUses[voiceId] ?: 0) > 0) current?.cancel()
             try {
                 while ((activeVoiceUses[voiceId] ?: 0) > 0) maintenanceChanged.await()
             } catch (interrupted: InterruptedException) {
