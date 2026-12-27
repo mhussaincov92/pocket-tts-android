@@ -5,8 +5,10 @@ import dev.pockettts.android.data.Catalog
 import dev.pockettts.android.data.ModelStore
 import dev.pockettts.android.data.Prefs
 import dev.pockettts.android.data.VoiceStore
+import dev.pockettts.core.BundleConfig
 import dev.pockettts.core.EngineOptions
 import dev.pockettts.core.PocketTtsEngine
+import java.io.File
 import dev.pockettts.core.SynthesisParams
 import dev.pockettts.core.SynthesisStats
 import dev.pockettts.core.VoicePrompt
@@ -50,7 +52,9 @@ class EngineManager(
         synchronized(bundleLock(bundle)) {
             loadedOrNull(bundle)?.let { return it }
             require(models.isInstalled(bundle)) { "Model $bundle is not installed" }
+            val modelConfig = BundleConfig.load(File(models.dir(bundle), "bundle.json"))
             val opts = EngineOptions(
+                maxVoiceFrames = prefs.conditioningMaxFrames(bundle, modelConfig.frameRate),
                 lmThreads = prefs.lmThreads.coerceIn(1, 8),
                 decoderThreads = 2,
                 decoderPrecision = if (prefs.int8Decoder) EngineOptions.Precision.INT8 else EngineOptions.Precision.FP32,
@@ -96,7 +100,10 @@ class EngineManager(
                         else -> error("Voice $key is not downloaded for $bundle")
                     }
                 }
-                voiceId.startsWith("c:") -> voices.customEmbedding(voiceId.removePrefix("c:"), bundle, eng)
+                voiceId.startsWith("c:") -> voices.customEmbedding(
+                    voiceId.removePrefix("c:"), bundle, eng,
+                    useCache = prefs.conditioningCacheEnabled(bundle),
+                )
                 else -> error("Unknown voice $voiceId")
             }
             val t0 = System.nanoTime()
@@ -104,6 +111,26 @@ class EngineManager(
             Log.i(TAG, "Conditioned $voiceId for $bundle in ${(System.nanoTime() - t0) / 1_000_000} ms")
             synchronized(lock) { l.voices[voiceId] = cv }
             return cv
+        }
+    }
+
+    /**
+     * Explicitly regenerates a custom voice embedding and replaces its in-memory conditioned state.
+     * Call from a worker thread: encoder inference can take noticeable time on a phone.
+     */
+    fun recondition(bundle: String, voiceId: String) {
+        require(voiceId.startsWith("c:")) { "Only saved custom voices can be reconditioned." }
+        current?.cancel()
+        val loadedModel = load(bundle)
+        synchronized(bundleLock(bundle)) {
+            synchronized(lock) { loadedModel.voices.remove(voiceId)?.close() }
+            val embedding = voices.customEmbedding(
+                voiceId.removePrefix("c:"), bundle, loadedModel.engine,
+                useCache = prefs.conditioningCacheEnabled(bundle),
+                forceRebuild = true,
+            )
+            val conditioned = loadedModel.engine.conditionVoice(embedding)
+            synchronized(lock) { loadedModel.voices[voiceId] = conditioned }
         }
     }
 
