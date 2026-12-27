@@ -94,7 +94,13 @@ fun SettingsScreen(app: PocketApp) {
                         style = MaterialTheme.typography.bodySmall,
                     )
                 }
-                Switch(checked = showBuiltins, onCheckedChange = { app.prefs.showBuiltinVoices = it })
+                Switch(
+                    checked = showBuiltins,
+                    onCheckedChange = { app.prefs.showBuiltinVoices = it },
+                    modifier = Modifier.semantics {
+                        contentDescription = "Show built-in voices. When off, preset voices are hidden from the app and Android's voice list, but Pocket TTS keeps an internal fallback."
+                    },
+                )
             }
         }
 
@@ -127,7 +133,7 @@ fun SettingsScreen(app: PocketApp) {
                     checked = customLsdEnabled,
                     onCheckedChange = { app.prefs.systemLsdStepsEnabled = it },
                     modifier = Modifier.testTag("system-lsd-override").semantics {
-                        contentDescription = "Use a custom LSD sampler step count for system speech"
+                        contentDescription = "Use a custom LSD sampler step count for system speech. Off uses the selected model's default. Very high counts take much longer and may not improve speech."
                     },
                 )
             }
@@ -155,7 +161,13 @@ fun SettingsScreen(app: PocketApp) {
                     Text("Consistent delivery")
                     Text("Same text always sounds the same (seeded by the text).", style = MaterialTheme.typography.bodySmall)
                 }
-                Switch(checked = remember(prefsRev) { app.prefs.systemDeterministic }, onCheckedChange = { app.prefs.systemDeterministic = it })
+                Switch(
+                    checked = remember(prefsRev) { app.prefs.systemDeterministic },
+                    onCheckedChange = { app.prefs.systemDeterministic = it },
+                    modifier = Modifier.semantics {
+                        contentDescription = "Consistent delivery. Same text uses the same random seed so it can sound repeatable."
+                    },
+                )
             }
 
             Text("More speech controls", style = MaterialTheme.typography.titleSmall)
@@ -173,7 +185,7 @@ fun SettingsScreen(app: PocketApp) {
                 Switch(
                     checked = remember(prefsRev) { app.prefs.systemEosThresholdEnabled },
                     onCheckedChange = { app.prefs.systemEosThresholdEnabled = it },
-                    modifier = Modifier.semantics { contentDescription = "Use a custom end-of-speech threshold for system speech" },
+                    modifier = Modifier.semantics { contentDescription = "Use a custom end-of-speech threshold for system speech. This changes how readily the model decides a sentence has finished; unusual values can cut words off or leave silence." },
                 )
             }
             if (app.prefs.systemEosThresholdEnabled) {
@@ -202,7 +214,7 @@ fun SettingsScreen(app: PocketApp) {
                 Switch(
                     checked = remember(prefsRev) { app.prefs.systemFramesAfterEosEnabled },
                     onCheckedChange = { app.prefs.systemFramesAfterEosEnabled = it },
-                    modifier = Modifier.semantics { contentDescription = "Use a custom number of audio frames after end of speech" },
+                    modifier = Modifier.semantics { contentDescription = "Use a custom number of audio frames after end of speech. More frames can preserve trailing sounds but may add silence." },
                 )
             }
             if (app.prefs.systemFramesAfterEosEnabled) {
@@ -226,7 +238,7 @@ fun SettingsScreen(app: PocketApp) {
                 Switch(
                     checked = remember(prefsRev) { app.prefs.systemMinFramesBeforeEosEnabled },
                     onCheckedChange = { app.prefs.systemMinFramesBeforeEosEnabled = it },
-                    modifier = Modifier.semantics { contentDescription = "Use a custom minimum number of frames before end of speech" },
+                    modifier = Modifier.semantics { contentDescription = "Use a custom minimum number of frames before end of speech. This makes the model wait longer before it can finish a short utterance." },
                 )
             }
             if (app.prefs.systemMinFramesBeforeEosEnabled) {
@@ -249,7 +261,7 @@ fun SettingsScreen(app: PocketApp) {
                 Switch(
                     checked = remember(prefsRev) { app.prefs.systemNoiseClampEnabled },
                     onCheckedChange = { app.prefs.systemNoiseClampEnabled = it },
-                    modifier = Modifier.semantics { contentDescription = "Limit random generation noise for system speech" },
+                    modifier = Modifier.semantics { contentDescription = "Limit random generation noise for system speech. A lower limit can make speech more restrained but may flatten the voice." },
                 )
             }
             if (app.prefs.systemNoiseClampEnabled) {
@@ -278,7 +290,7 @@ fun SettingsScreen(app: PocketApp) {
                 Switch(
                     checked = remember(prefsRev) { app.prefs.systemMaxTokensPerChunkEnabled },
                     onCheckedChange = { app.prefs.systemMaxTokensPerChunkEnabled = it },
-                    modifier = Modifier.semantics { contentDescription = "Use a custom text chunk token limit for system speech" },
+                    modifier = Modifier.semantics { contentDescription = "Use a custom text chunk token limit for system speech. Smaller chunks may start sooner but can sound less natural across sentence boundaries." },
                 )
             }
             if (app.prefs.systemMaxTokensPerChunkEnabled) {
@@ -333,7 +345,13 @@ fun SettingsScreen(app: PocketApp) {
                     Text("Int8 audio decoder")
                     Text("Smaller and maybe faster, slightly lower fidelity.", style = MaterialTheme.typography.bodySmall)
                 }
-                Switch(checked = remember(prefsRev) { app.prefs.int8Decoder }, onCheckedChange = { app.prefs.int8Decoder = it; app.engines.release() })
+                Switch(
+                    checked = remember(prefsRev) { app.prefs.int8Decoder },
+                    onCheckedChange = { app.prefs.int8Decoder = it; app.engines.release() },
+                    modifier = Modifier.semantics {
+                        contentDescription = "Use the smaller Int8 audio decoder. It may run faster and use less space, with a small possible loss in audio fidelity."
+                    },
+                )
             }
             OutlinedButton(onClick = { app.engines.release() }) { Text("Reload model") }
         }
