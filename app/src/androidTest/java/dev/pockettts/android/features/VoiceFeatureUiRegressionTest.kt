@@ -1,0 +1,118 @@
+package dev.pockettts.android.features
+
+import android.content.Context
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.ui.test.assertDoesNotExist
+import androidx.compose.ui.test.assertExists
+import androidx.compose.ui.test.isToggleable
+import androidx.compose.ui.test.onAllNodes
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import dev.pockettts.android.PocketApp
+import dev.pockettts.android.data.Catalog
+import dev.pockettts.android.data.VoiceOrigin
+import dev.pockettts.android.ui.SettingsScreen
+import dev.pockettts.android.ui.VoicesScreen
+import dev.pockettts.core.Audio
+import org.junit.After
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+
+/**
+ * Compose-level checks for this fork's new voice-library controls.
+ * No model is downloaded and no speech engine is invoked; an installed marker is enough to
+ * exercise the voice-management screen with a real catalogue entry.
+ */
+@RunWith(AndroidJUnit4::class)
+class VoiceFeatureUiRegressionTest {
+    @get:Rule
+    val compose = createComposeRule()
+
+    private lateinit var context: Context
+    private lateinit var app: PocketApp
+    private val spec by lazy { Catalog.bundles.first { it.canClone } }
+
+    @Before
+    fun setUp() {
+        context = InstrumentationRegistry.getInstrumentation().targetContext
+        app = context.applicationContext as PocketApp
+        FileRoots.clear(context)
+        context.getSharedPreferences("pocket_tts", Context.MODE_PRIVATE)
+            .edit().clear().commit()
+        app.prefs.showBuiltinVoices = true
+        app.prefs.playgroundBundle = spec.id
+        FileRoots.installMarker(context, spec.id)
+    }
+
+    @After
+    fun tearDown() {
+        FileRoots.clear(context)
+        context.getSharedPreferences("pocket_tts", Context.MODE_PRIVATE)
+            .edit().clear().commit()
+    }
+
+    @Test
+    fun voiceScreenOffersBackupImportAndShowsPresetsByDefault() {
+        compose.setContent { MaterialTheme { VoicesScreen(app, openModels = {}) } }
+
+        compose.onNodeWithText("Import voice backup").assertExists()
+        compose.onNodeWithText("Built-in voices (${spec.title})").assertExists()
+        compose.onNodeWithText(spec.voices.first().label).assertExists()
+    }
+
+    @Test
+    fun voiceScreenHidesPresetRowsButKeepsCustomVoiceControls() {
+        val customName = "UI backup fixture"
+        app.voices.createCustom(
+            name = customName,
+            origin = VoiceOrigin.IMPORTED,
+            note = "Created by the feature UI test",
+            reference = Audio(FloatArray(24_000) { 0.15f }, 24_000),
+            consent = true,
+        )
+        app.prefs.showBuiltinVoices = false
+        compose.setContent { MaterialTheme { VoicesScreen(app, openModels = {}) } }
+
+        compose.onNodeWithText("Import voice backup").assertExists()
+        compose.onNodeWithText(customName).assertExists()
+        compose.onNodeWithText(spec.voices.first().label).assertDoesNotExist()
+        compose.onNodeWithText(
+            "Built-in voices are hidden. Pocket TTS can still use an internal fallback until you add a custom voice.",
+        ).assertExists()
+    }
+
+    @Test
+    fun settingsSwitchHidesAndRestoresBuiltInVoicesPreference() {
+        compose.setContent { MaterialTheme { SettingsScreen(app) } }
+        compose.onNodeWithText("Show built-in voices").assertExists()
+
+        compose.onAllNodes(isToggleable()).onFirst().performClick()
+        compose.waitForIdle()
+        assertFalse(app.prefs.showBuiltinVoices)
+
+        compose.onAllNodes(isToggleable()).onFirst().performClick()
+        compose.waitForIdle()
+        assertTrue(app.prefs.showBuiltinVoices)
+    }
+
+    private object FileRoots {
+        fun clear(context: Context) {
+            context.filesDir.resolve("voices").deleteRecursively()
+            context.filesDir.resolve("models").deleteRecursively()
+        }
+
+        fun installMarker(context: Context, bundle: String) {
+            context.filesDir.resolve("models/$bundle/.complete").apply {
+                parentFile!!.mkdirs()
+                writeText("feature-test")
+            }
+        }
+    }
+}
