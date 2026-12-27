@@ -59,7 +59,7 @@ data class BundleConfig(
     val lsdSteps: Long? = null,
 ) {
     init {
-        require(lsdSteps == null || lsdSteps > 0) {
+        require(lsdSteps == null || lsdSteps > 0L) {
             "Model LSD steps must be a positive integer when specified."
         }
     }
