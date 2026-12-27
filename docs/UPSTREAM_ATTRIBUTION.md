@@ -8,7 +8,7 @@ The initial Android application code and architecture in this repository came fr
 
 `401555ac99ee4369933c1fc8aa8427ac69a585f3`
 
-The current public repository is a clean-history publication of a later maintained fork. Its one-commit publication history is intentional: it avoids exposing the older private development branches and unrelated experiments. The original private development repository retains the longer working history.
+The current public repository is a clean-history publication of a later maintained fork. Its clean publication history is intentional: it avoids exposing the older private development branches and unrelated experiments. The original private development repository retains the longer working history.
 
 This repository does not claim to be the original Android port, nor does it claim authorship of the upstream implementation. The upstream project's copyright and MIT licence notices are retained. Changes maintained in this fork include:
 
