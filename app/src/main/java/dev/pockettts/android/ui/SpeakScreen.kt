@@ -74,6 +74,11 @@ fun SpeakScreen(app: PocketApp, openModels: () -> Unit) {
     var advanced by rememberSaveable { mutableStateOf(false) }
     var temperatureText by rememberSaveable { mutableStateOf(ui.temperature.toString()) }
     var lsdText by rememberSaveable { mutableStateOf(ui.lsdSteps.toString()) }
+    var eosThresholdText by rememberSaveable { mutableStateOf(ui.eosThreshold.toString()) }
+    var noiseClampText by rememberSaveable { mutableStateOf(ui.noiseClamp.toString()) }
+    var maxTokensText by rememberSaveable { mutableStateOf(ui.maxTokensPerChunk.toString()) }
+    var maxBatchText by rememberSaveable { mutableStateOf(ui.maxChunkFrames.toString()) }
+    var minFramesText by rememberSaveable { mutableStateOf(ui.minFramesBeforeEos.toString()) }
 
     LaunchedEffect(bundle, voiceId) {
         app.prefs.playgroundBundle = bundle; app.prefs.playgroundVoice = voiceId
@@ -204,6 +209,106 @@ fun SpeakScreen(app: PocketApp, openModels: () -> Unit) {
             LabeledSlider("First packet (frames)", ui.firstChunkFrames.toFloat(), 1f..8f, { "${it.roundToInt()} (${it.roundToInt() * 80} ms)" },
                 { v -> vm.update { it.copy(firstChunkFrames = v.roundToInt()) } }, steps = 6,
                 help = "Smaller starts playback sooner; larger is more robust on slow phones.")
+
+            var customEosEnabled = ui.eosThresholdEnabled
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Custom end-of-speech threshold")
+                    Text("Controls how readily the model decides it has finished a sentence. Unusual values can cut off words or leave extra silence. Off keeps the model default.", style = MaterialTheme.typography.bodySmall)
+                }
+                Switch(
+                    checked = customEosEnabled,
+                    onCheckedChange = { vm.update { it.copy(eosThresholdEnabled = it) } },
+                    modifier = Modifier.semantics { contentDescription = "Use a custom end-of-speech threshold in Speak" },
+                )
+            }
+            if (ui.eosThresholdEnabled) {
+                OutlinedTextField(
+                    value = eosThresholdText,
+                    onValueChange = { raw ->
+                        if (raw.matches(Regex("""-?\d*(\.\d*)?"""))) {
+                            eosThresholdText = raw
+                            raw.toFloatOrNull()?.takeIf { it.isFinite() }?.let { value ->
+                                vm.update { it.copy(eosThreshold = value) }
+                            }
+                        }
+                    },
+                    label = { Text("End-of-speech threshold") },
+                    supportingText = { Text("A model-tuning number, not a percentage. Turn the switch off to return to the model default.") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth().testTag("speak-eos-threshold"),
+                )
+            }
+            OutlinedTextField(
+                value = minFramesText,
+                onValueChange = { raw -> if (raw.all { it in '0'..'9' }) { minFramesText = raw; raw.toIntOrNull()?.let { vm.update { s -> s.copy(minFramesBeforeEos = it) } } } },
+                label = { Text("Minimum frames before ending") },
+                supportingText = { Text("Makes the model wait before it can finish an utterance. This can protect short words, but too high a value can make short messages drag on. Default: 6.") },
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth().testTag("speak-min-frames-eos"),
+            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Limit generation noise")
+                    Text("Restricts random starting noise. It may make speech more restrained, but very low values can flatten the voice.", style = MaterialTheme.typography.bodySmall)
+                }
+                Switch(
+                    checked = ui.noiseClampEnabled,
+                    onCheckedChange = { vm.update { it.copy(noiseClampEnabled = it) } },
+                    modifier = Modifier.semantics { contentDescription = "Limit random generation noise in Speak" },
+                )
+            }
+            if (ui.noiseClampEnabled) {
+                OutlinedTextField(
+                    value = noiseClampText,
+                    onValueChange = { raw ->
+                        if (raw.matches(Regex("""\d*(\.\d*)?"""))) {
+                            noiseClampText = raw
+                            raw.toFloatOrNull()?.takeIf { it.isFinite() && it >= 0f }?.let { value ->
+                                vm.update { it.copy(noiseClamp = value) }
+                            }
+                        }
+                    },
+                    label = { Text("Noise clamp") },
+                    supportingText = { Text("Zero removes the random starting noise entirely. Enter zero or a positive number.") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth().testTag("speak-noise-clamp"),
+                )
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Custom text chunk size")
+                    Text("Splits long text into smaller sections. Smaller sections can start sooner but may sound less natural across sentence boundaries. Off uses the model default.", style = MaterialTheme.typography.bodySmall)
+                }
+                Switch(
+                    checked = ui.maxTokensPerChunkEnabled,
+                    onCheckedChange = { vm.update { it.copy(maxTokensPerChunkEnabled = it) } },
+                    modifier = Modifier.semantics { contentDescription = "Use a custom text chunk size in Speak" },
+                )
+            }
+            if (ui.maxTokensPerChunkEnabled) {
+                OutlinedTextField(
+                    value = maxTokensText,
+                    onValueChange = { raw -> if (raw.all { it in '0'..'9' }) { maxTokensText = raw; raw.toIntOrNull()?.takeIf { it > 0 }?.let { vm.update { s -> s.copy(maxTokensPerChunk = it) } } } },
+                    label = { Text("Maximum text tokens per chunk") },
+                    supportingText = { Text("Must be a positive whole number. The model's default is used when the override is off.") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth().testTag("speak-max-tokens"),
+                )
+            }
+            OutlinedTextField(
+                value = maxBatchText,
+                onValueChange = { raw -> if (raw.all { it in '0'..'9' }) { maxBatchText = raw; raw.toIntOrNull()?.takeIf { it > 0 }?.let { vm.update { s -> s.copy(maxChunkFrames = it) } } } },
+                label = { Text("Maximum decoder batch frames") },
+                supportingText = { Text("Larger batches can improve throughput but use more memory and may delay audio delivery. Keep the default unless you are experimenting.") },
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth().testTag("speak-max-batch-frames"),
+            )
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("Fixed seed (${ui.seed})", modifier = Modifier.weight(1f))
                 TextButton(onClick = { vm.update { it.copy(seed = (0L..99999L).random()) } }, enabled = ui.fixedSeed) { Text("Reroll") }
@@ -213,6 +318,11 @@ fun SpeakScreen(app: PocketApp, openModels: () -> Unit) {
                 vm.update { SpeakUi(text = it.text) }
                 temperatureText = "0.3"
                 lsdText = "1"
+                eosThresholdText = "-4"
+                noiseClampText = "3"
+                maxTokensText = "50"
+                maxBatchText = "16"
+                minFramesText = "6"
             }) { Text("Reset to defaults") }
         }
         SectionTitle("More samples")
