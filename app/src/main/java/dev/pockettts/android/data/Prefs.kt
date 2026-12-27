@@ -9,7 +9,7 @@ import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 
 /** Settings shared by the companion app and the system TTS service (same process). */
-class Prefs(context: Context) {
+class Prefs(context: Context) : VoiceSettingsRepository {
     private val sp = context.getSharedPreferences("pocket_tts", Context.MODE_PRIVATE)
     private val json = Json { ignoreUnknownKeys = true }
     private val _changes = MutableStateFlow(0)
@@ -139,37 +139,37 @@ class Prefs(context: Context) {
      * reference WAV. Keep one global recipe so changing it cannot silently leave another model
      * using a different, supposedly per-model recipe for the same file.
      */
-    fun referenceProcessingOptions(): ReferenceAudioOptions {
+    override fun referenceProcessingOptions(): ReferenceAudioOptions {
         val stored = sp.getString("reference_processing", null)
         return runCatching {
             stored?.let { json.decodeFromString<ReferenceAudioOptions>(it) }
         }.getOrNull() ?: ReferenceAudioOptions()
     }
 
-    fun setReferenceProcessingOptions(options: ReferenceAudioOptions) {
+    override fun setReferenceProcessingOptions(options: ReferenceAudioOptions) {
         sp.edit { putString("reference_processing", json.encodeToString(options)) }
         bump()
     }
 
     /** Model-specific duration cap; frames are calculated from that bundle's frame rate. */
-    fun conditioningMaxSeconds(bundle: String): Double =
+    override fun conditioningMaxSeconds(bundle: String): Double =
         sp.getFloat("conditioning_seconds_$bundle", 16f).toDouble().coerceIn(1.0, 20.0)
 
-    fun setConditioningMaxSeconds(bundle: String, seconds: Double) {
+    override fun setConditioningMaxSeconds(bundle: String, seconds: Double) {
         require(seconds.isFinite() && seconds in 1.0..20.0)
         sp.edit { putFloat("conditioning_seconds_$bundle", seconds.toFloat()) }
         bump()
     }
 
-    fun conditioningMaxFrames(bundle: String, frameRate: Double): Int {
+    override fun conditioningMaxFrames(bundle: String, frameRate: Double): Int {
         require(frameRate.isFinite() && frameRate > 0.0)
         return (conditioningMaxSeconds(bundle) * frameRate).toInt().coerceAtLeast(1)
     }
 
-    fun conditioningCacheEnabled(bundle: String): Boolean =
+    override fun conditioningCacheEnabled(bundle: String): Boolean =
         sp.getBoolean("conditioning_cache_enabled_$bundle", true)
 
-    fun setConditioningCacheEnabled(bundle: String, enabled: Boolean) {
+    override fun setConditioningCacheEnabled(bundle: String, enabled: Boolean) {
         sp.edit { putBoolean("conditioning_cache_enabled_$bundle", enabled) }
         bump()
     }
