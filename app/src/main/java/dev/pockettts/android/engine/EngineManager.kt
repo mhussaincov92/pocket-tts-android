@@ -82,6 +82,51 @@ class EngineManager(
         }
     }
 
+    private fun beginBundleUse(bundle: String, token: PocketTtsEngine.CancelToken? = null) =
+        maintenanceLock.withLock {
+            while (bundle in bundlesUnderMaintenance) {
+                try {
+                    maintenanceChanged.await()
+                } catch (interrupted: InterruptedException) {
+                    Thread.currentThread().interrupt()
+                    throw IllegalStateException("Interrupted while waiting for model maintenance to finish.", interrupted)
+                }
+            }
+            activeBundleUses[bundle] = (activeBundleUses[bundle] ?: 0) + 1
+            if (token != null) activeBundleTokens.getOrPut(bundle) { HashSet() }.add(token)
+        }
+
+    private fun endBundleUse(bundle: String, token: PocketTtsEngine.CancelToken? = null) =
+        maintenanceLock.withLock {
+            if (token != null) {
+                activeBundleTokens[bundle]?.let { tokens ->
+                    tokens.remove(token)
+                    if (tokens.isEmpty()) activeBundleTokens.remove(bundle)
+                }
+            }
+            val remaining = (activeBundleUses[bundle] ?: 1) - 1
+            if (remaining <= 0) activeBundleUses.remove(bundle) else activeBundleUses[bundle] = remaining
+            maintenanceChanged.signalAll()
+        }
+
+    /**
+     * Protects model work that is not a saved-voice utterance, such as encoding a new recording
+     * or previewing a draft voice. A model-wide settings change waits for this operation too.
+     */
+    fun <T> withBundleUse(
+        bundle: String,
+        token: PocketTtsEngine.CancelToken? = null,
+        operation: () -> T,
+    ): T {
+        beginBundleUse(bundle, token)
+        try {
+            if (token?.isCancelled == true) throw IllegalStateException("Cancelled")
+            return operation()
+        } finally {
+            endBundleUse(bundle, token)
+        }
+    }
+
     private fun endVoiceUse(
         voiceId: String,
         bundle: String,
