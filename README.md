@@ -25,8 +25,8 @@ An unofficial, fully on-device Android port of [Kyutai's Pocket TTS](https://git
     and you can share the result as a WAV. LSD overrides accept any positive 32-bit integer;
     very high values are intentionally not capped by the app, but can make generation extremely slow.
   * **Voices**: the 27 Kyutai voices (downloaded on demand) plus your own voices:
-    * **Record**: choose a reference length from 1 to 20 seconds (20 seconds by default). Consent is required.
-    * **Import**: choose audio from any supported file; only the selected first 1–20 seconds are used.
+    * **Record**: choose a capture limit from 1 to 20 seconds (20 seconds by default). The current preparation path resamples, trims silence and peak-normalises the reference; the encoder's default conditioning cap can mean it actually embeds only about 16 seconds at a 12.5 fps model rate. Consent is required.
+    * **Import**: choose audio from any supported file; the selected first 1–20 seconds are prepared and stored as the reference. The encoder's default conditioning cap may shorten the audio used for the speaker embedding (about 16 seconds at 12.5 fps).
     * **Kyutai library**: clone the public source clip of a built-in voice, which gives you an
       editable copy.
     * **Remix**: a voice reads a reference text with extra sampling variation. The result is
@@ -35,7 +35,7 @@ An unofficial, fully on-device Android port of [Kyutai's Pocket TTS](https://git
       aligned and interpolated.
     * Star a voice to make it the system default for that language.
     * Hide built-in preset voices from the app and Android's advertised TTS voice list; the engine keeps an internal fallback.
-    * Export a **Pocket Voice backup** and import it later. The backup contains the original WAV, voice details, and any cached model-specific speaker-embedding `.safetensors` files.
+    * Export a **Pocket Voice backup** and import it later. The backup contains the stored reference WAV (currently after the app's preparation steps), voice details, and any cached model-specific speaker-embedding `.safetensors` files. Keeping a separate untouched source recording is a planned improvement.
       These are this Android app's encoder embeddings; they are not interchangeable with the full transformer-state files produced by Kyutai's Python `pocket-tts export-voice` command.
   * **Models**: download or delete language models. See the table below.
   * **Settings**: system speech-generation temperature, an optional custom LSD-step override
