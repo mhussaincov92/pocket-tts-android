@@ -8,6 +8,7 @@ import androidx.compose.ui.test.isToggleable
 import androidx.compose.ui.test.onAllNodes
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -96,7 +97,7 @@ class VoiceFeatureUiRegressionTest {
         compose.setContent { MaterialTheme { SettingsScreen(app) } }
         assertFalse(app.prefs.systemLsdStepsEnabled)
 
-        compose.onNodeWithTag("system-lsd-override").performClick()
+        compose.onNodeWithContentDescription("Use a custom LSD sampler step count for system speech").performClick()
         compose.waitForIdle()
         compose.onNodeWithTag("system-lsd-steps").performTextReplacement("2147483647")
         compose.waitForIdle()
