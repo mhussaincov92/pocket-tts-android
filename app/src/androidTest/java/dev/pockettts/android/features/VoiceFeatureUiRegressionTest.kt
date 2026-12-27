@@ -7,6 +7,7 @@ import androidx.compose.ui.test.assertExists
 import androidx.compose.ui.test.isToggleable
 import androidx.compose.ui.test.onAllNodes
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performClick
@@ -18,6 +19,7 @@ import dev.pockettts.android.PocketApp
 import dev.pockettts.android.data.Catalog
 import dev.pockettts.android.data.VoiceOrigin
 import dev.pockettts.android.ui.SettingsScreen
+import dev.pockettts.android.ui.SpeakScreen
 import dev.pockettts.android.ui.VoicesScreen
 import dev.pockettts.core.Audio
 import org.junit.After
@@ -104,6 +106,18 @@ class VoiceFeatureUiRegressionTest {
 
         assertTrue(app.prefs.systemLsdStepsEnabled)
         assertEquals(Int.MAX_VALUE, app.prefs.systemLsdSteps)
+    }
+
+    @Test
+    fun speakScreenExposesEditableMaximumLsdInputToScreenReaders() {
+        compose.setContent { MaterialTheme { SpeakScreen(app, openModels = {}) } }
+
+        compose.onNodeWithText("Generation settings").performClick()
+        compose.onNodeWithContentDescription("Use a custom LSD sampler step count for Speak").performClick()
+        compose.onNodeWithTag("speak-lsd-steps").performTextReplacement("2147483647")
+        compose.waitForIdle()
+
+        compose.onNodeWithTag("speak-lsd-steps").assertTextContains("2147483647")
     }
 
     @Test
