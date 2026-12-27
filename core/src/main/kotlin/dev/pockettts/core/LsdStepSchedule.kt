@@ -10,11 +10,11 @@ package dev.pockettts.core
 internal data class LsdStepInterval(val start: Float, val end: Float)
 
 internal object LsdStepSchedule {
-    fun interval(step: Int, totalSteps: Int): LsdStepInterval {
+    fun interval(step: Long, totalSteps: Long): LsdStepInterval {
         require(totalSteps > 0) { "LSD steps must be a positive integer." }
         require(step >= 0 && step < totalSteps) { "LSD step index must be inside the requested schedule." }
-        val stepSize = 1f / totalSteps
-        val start = step * stepSize
+        val stepSize = 1f / totalSteps.toFloat()
+        val start = step.toFloat() * stepSize
         return LsdStepInterval(start, start + stepSize)
     }
 }
