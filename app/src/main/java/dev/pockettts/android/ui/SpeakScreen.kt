@@ -176,7 +176,7 @@ fun SpeakScreen(app: PocketApp, openModels: () -> Unit) {
                     checked = ui.customLsdSteps,
                     onCheckedChange = { enabled -> vm.update { it.copy(customLsdSteps = enabled) } },
                     modifier = Modifier.semantics {
-                        contentDescription = "Use a custom LSD sampler step count for Speak"
+                        contentDescription = "Use a custom LSD sampler step count for Speak. Off uses the model default; a high count makes each generated audio frame take longer."
                     },
                 )
             }
@@ -218,7 +218,7 @@ fun SpeakScreen(app: PocketApp, openModels: () -> Unit) {
                 Switch(
                     checked = ui.eosThresholdEnabled,
                     onCheckedChange = { vm.update { it.copy(eosThresholdEnabled = it) } },
-                    modifier = Modifier.semantics { contentDescription = "Use a custom end-of-speech threshold in Speak" },
+                    modifier = Modifier.semantics { contentDescription = "Use a custom end-of-speech threshold in Speak. Unusual values can cut off words or leave extra silence." },
                 )
             }
             if (ui.eosThresholdEnabled) {
@@ -256,7 +256,7 @@ fun SpeakScreen(app: PocketApp, openModels: () -> Unit) {
                 Switch(
                     checked = ui.noiseClampEnabled,
                     onCheckedChange = { vm.update { it.copy(noiseClampEnabled = it) } },
-                    modifier = Modifier.semantics { contentDescription = "Limit random generation noise in Speak" },
+                    modifier = Modifier.semantics { contentDescription = "Limit random generation noise in Speak. A low limit can make speech more restrained but may flatten the voice." },
                 )
             }
             if (ui.noiseClampEnabled) {
@@ -285,7 +285,7 @@ fun SpeakScreen(app: PocketApp, openModels: () -> Unit) {
                 Switch(
                     checked = ui.maxTokensPerChunkEnabled,
                     onCheckedChange = { vm.update { it.copy(maxTokensPerChunkEnabled = it) } },
-                    modifier = Modifier.semantics { contentDescription = "Use a custom text chunk size in Speak" },
+                    modifier = Modifier.semantics { contentDescription = "Use a custom text chunk size in Speak. Smaller chunks may start sooner but can sound less natural at sentence boundaries." },
                 )
             }
             if (ui.maxTokensPerChunkEnabled) {
@@ -318,7 +318,7 @@ fun SpeakScreen(app: PocketApp, openModels: () -> Unit) {
                     checked = ui.fixedSeed,
                     onCheckedChange = { enabled -> vm.update { it.copy(fixedSeed = enabled) } },
                     modifier = Modifier.semantics {
-                        contentDescription = "Use a fixed random seed for repeatable speech"
+                        contentDescription = "Use a fixed random seed for repeatable speech. The same text and settings can reuse the same random starting point."
                     },
                 )
             }
