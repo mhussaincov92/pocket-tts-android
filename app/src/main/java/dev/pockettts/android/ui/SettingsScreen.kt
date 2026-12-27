@@ -144,7 +144,7 @@ fun SettingsScreen(app: PocketApp) {
                     },
                     label = { Text("Sampler steps (LSD)") },
                     supportingText = { Text("Any positive signed 64-bit whole number. There is no smaller app-imposed ceiling. Every step adds another flow-model pass, so high values can take a very long time without improving quality. Extremely high counts can also exceed the useful resolution of the engine's 32-bit floating-point sampler time values. Stop speech to cancel between steps.") },
-                    isError = parsedSteps == null || parsedSteps <= 0,
+                    isError = parsedSteps == null || parsedSteps <= 0L,
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     modifier = Modifier.fillMaxWidth().testTag("system-lsd-steps"),
