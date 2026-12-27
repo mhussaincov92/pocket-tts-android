@@ -383,23 +383,30 @@ fun VoicesScreen(app: PocketApp, openModels: () -> Unit) {
                             if (spec.canClone) app.voices.voicesFor(b).firstOrNull { it.id == id }?.subtitle ?: ""
                             else "Saved voice · cloning unavailable for this model",
                         )
-                        val info = app.voices.embeddingInfo(m.id, b)
                         if (!app.voices.originalRecordingFile(m.id).isFile) {
                             Text(
                                 "This older saved voice has no preserved original recording. Its reference cannot be reprocessed, but it can still be used and its speaker embedding can be rebuilt.",
                                 style = MaterialTheme.typography.bodySmall,
                             )
                         }
-                        if (info != null) {
-                            Text(
-                                "Last conditioning for ${spec.title}: ${info.embeddingFrames} frames, %.1f seconds used".format(info.inputDurationSeconds) +
-                                    if (b in app.voices.cachedEmbeddingBundles(m.id)) " · saved on this phone" else " · not saved to disk",
-                                style = MaterialTheme.typography.bodySmall,
-                            )
+                        if (spec.canClone) {
+                            val info = app.voices.embeddingInfo(m.id, b)
+                            if (info != null) {
+                                Text(
+                                    "Last conditioning for ${spec.title}: ${info.embeddingFrames} frames, %.1f seconds used".format(info.inputDurationSeconds) +
+                                        if (b in app.voices.cachedEmbeddingBundles(m.id)) " · saved on this phone" else " · not saved to disk",
+                                    style = MaterialTheme.typography.bodySmall,
+                                )
+                            } else {
+                                Text(
+                                    if (b in app.voices.cachedEmbeddingBundles(m.id)) "Saved embedding for ${spec.title} will be checked and rebuilt if its source or model has changed."
+                                    else "No reusable embedding for ${spec.title} yet; it will be built when this voice is first used.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                )
+                            }
                         } else {
                             Text(
-                                if (b in app.voices.cachedEmbeddingBundles(m.id)) "Saved embedding for ${spec.title} will be checked and rebuilt if its source or model has changed."
-                                else "No reusable embedding for ${spec.title} yet; it will be built when this voice is first used.",
+                                "Speaker embeddings are not available in ${spec.title}. Switch to a model with voice cloning to build a model-specific embedding.",
                                 style = MaterialTheme.typography.bodySmall,
                             )
                         }
