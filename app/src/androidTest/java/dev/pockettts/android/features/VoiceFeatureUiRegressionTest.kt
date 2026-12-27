@@ -92,6 +92,27 @@ class VoiceFeatureUiRegressionTest {
     }
 
     @Test
+    fun savedVoiceMenuOffersAccessibleOriginalAndProcessedAudioPreviews() {
+        val samples = FloatArray(24_000) { 0.1f }
+        val id = app.voices.createCustom(
+            name = "Preview menu fixture",
+            origin = VoiceOrigin.IMPORTED,
+            note = "Audio menu test",
+            reference = Audio(samples.copyOf(), 24_000),
+            consent = true,
+            originalRecording = Audio(samples.copyOf(), 24_000),
+        )
+        compose.setContent { MaterialTheme { VoicesScreen(app, openModels = {}) } }
+
+        compose.onNode(hasContentDescription("More options for Preview menu fixture")).performClick()
+        compose.onNodeWithText("Play original recording").assertExists()
+        compose.onNodeWithText("Play processed reference").assertExists()
+        compose.onNodeWithText("Rebuild speaker embedding").assertExists()
+        compose.onNodeWithText("Reprocess from preserved original recording").assertExists()
+        assertTrue(app.voices.originalRecordingFile(id).isFile)
+    }
+
+    @Test
     fun settingsAcceptsCustomTemperature() {
         compose.setContent { MaterialTheme { SettingsScreen(app) } }
 
