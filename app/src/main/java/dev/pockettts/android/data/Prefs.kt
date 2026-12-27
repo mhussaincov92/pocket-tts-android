@@ -122,15 +122,20 @@ class Prefs(context: Context) {
         get() = sp.getInt("sys_max_chunk_frames", 16)
         set(v) { require(v > 0); sp.edit { putInt("sys_max_chunk_frames", v) }; bump() }
 
-    fun referenceProcessingOptions(bundle: String): ReferenceAudioOptions {
-        val stored = sp.getString("reference_processing_$bundle", null)
+    /**
+     * Reference preparation is shared by every model because each saved voice has one prepared
+     * reference WAV. Keep one global recipe so changing it cannot silently leave another model
+     * using a different, supposedly per-model recipe for the same file.
+     */
+    fun referenceProcessingOptions(): ReferenceAudioOptions {
+        val stored = sp.getString("reference_processing", null)
         return runCatching {
             stored?.let { json.decodeFromString<ReferenceAudioOptions>(it) }
         }.getOrNull() ?: ReferenceAudioOptions()
     }
 
-    fun setReferenceProcessingOptions(bundle: String, options: ReferenceAudioOptions) {
-        sp.edit { putString("reference_processing_$bundle", json.encodeToString(options)) }
+    fun setReferenceProcessingOptions(options: ReferenceAudioOptions) {
+        sp.edit { putString("reference_processing", json.encodeToString(options)) }
         bump()
     }
 
