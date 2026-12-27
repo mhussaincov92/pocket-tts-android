@@ -22,7 +22,7 @@ An unofficial, fully on-device Android port of [Kyutai's Pocket TTS](https://git
 * **A companion app** for playing with the model:
   * **Speak**: a playground for generation settings (temperature, optional custom LSD steps,
     EOS padding, seed, first-packet size, speed, pitch). It shows latency and real-time factor,
-    and you can share the result as a WAV. LSD overrides accept any positive 32-bit integer;
+    and you can share the result as a WAV. LSD overrides accept any positive signed 64-bit integer;
     very high values are intentionally not capped by the app, but can make generation extremely slow.
   * **Voices**: the 27 Kyutai voices (downloaded on demand) plus your own voices:
     * **Record**: choose a capture limit from 1 to 20 seconds (20 seconds by default). The current preparation path resamples, trims silence and peak-normalises the reference; the encoder's default conditioning cap can mean it actually embeds only about 16 seconds at a 12.5 fps model rate. Consent is required.
@@ -41,7 +41,7 @@ An unofficial, fully on-device Android port of [Kyutai's Pocket TTS](https://git
   * **Settings**: system speech-generation temperature, an optional custom LSD-step override
     (off uses each model's default), consistent delivery (seeded by the text), screen-reader speed,
     transformer threads, decoder precision, and a link to Android's system TTS settings. Custom
-    LSD values accept any positive 32-bit integer; high values can take a very long time and are
+    LSD values accept any positive signed 64-bit integer; high values can take a very long time and are
     not guaranteed to improve speech quality.
 
 Speech processing and voice storage stay on the phone. Network use is for downloading model files and preset voices; voice backups leave the phone only when the user explicitly exports or shares one.
