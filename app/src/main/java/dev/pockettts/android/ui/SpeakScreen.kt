@@ -206,9 +206,9 @@ fun SpeakScreen(app: PocketApp, openModels: () -> Unit) {
             LabeledSlider("Frames after end-of-speech", ui.framesAfterEos.toFloat(), -1f..10f, { if (it < 0) "auto" else it.roundToInt().toString() },
                 { v -> vm.update { it.copy(framesAfterEos = v.roundToInt()) } }, steps = 10,
                 help = "Extra 80 ms frames generated after the model signals the end of a sentence.")
-            LabeledSlider("First packet (frames)", ui.firstChunkFrames.toFloat(), 1f..8f, { "${it.roundToInt()} (${it.roundToInt() * 80} ms)" },
-                { v -> vm.update { it.copy(firstChunkFrames = v.roundToInt()) } }, steps = 6,
-                help = "Smaller starts playback sooner; larger is more robust on slow phones.")
+            LabeledSlider("First packet (frames)", ui.firstChunkFrames.toFloat(), 1f..minOf(8, ui.maxChunkFrames).toFloat(), { "${it.roundToInt()} (${it.roundToInt() * 80} ms)" },
+                { v -> vm.update { it.copy(firstChunkFrames = v.roundToInt()) } }, steps = (minOf(8, ui.maxChunkFrames) - 1).coerceAtLeast(0),
+                help = "Smaller starts playback sooner; larger is more robust on slow phones. It cannot exceed the maximum decoder batch.")
 
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
@@ -301,9 +301,9 @@ fun SpeakScreen(app: PocketApp, openModels: () -> Unit) {
             }
             OutlinedTextField(
                 value = maxBatchText,
-                onValueChange = { raw -> if (raw.all { it in '0'..'9' }) { maxBatchText = raw; raw.toIntOrNull()?.takeIf { it > 0 }?.let { vm.update { s -> s.copy(maxChunkFrames = it) } } } },
+                onValueChange = { raw -> if (raw.all { it in '0'..'9' }) { maxBatchText = raw; raw.toIntOrNull()?.takeIf { it > 0 }?.let { vm.update { s -> s.copy(maxChunkFrames = it, firstChunkFrames = minOf(s.firstChunkFrames, it)) } } } },
                 label = { Text("Maximum decoder batch frames") },
-                supportingText = { Text("Larger batches can improve throughput but use more memory and may delay audio delivery. Keep the default unless you are experimenting.") },
+                supportingText = { Text("Larger batches can improve throughput but use more memory and may delay audio delivery. Reducing this value also lowers the first packet if necessary, because the first packet cannot be larger than a batch.") },
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth().testTag("speak-max-batch-frames"),
