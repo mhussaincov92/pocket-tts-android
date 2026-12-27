@@ -54,6 +54,23 @@ class EngineManager(
     private val maintenanceOperationLock = ReentrantLock()
     private val activeVoiceUses = HashMap<String, Int>()
     private val activeBundleUses = HashMap<String, Int>()
+    /** Per-thread nesting lets a protected voice-studio task call normal synthesis without deadlocking. */
+    private val bundleUseDepth = ThreadLocal.withInitial { HashMap<String, Int>() }
+
+    private fun enterBundleUse(bundle: String) {
+        val depths = bundleUseDepth.get()
+        depths[bundle] = (depths[bundle] ?: 0) + 1
+    }
+
+    private fun leaveBundleUse(bundle: String) {
+        val depths = bundleUseDepth.get()
+        val remaining = (depths[bundle] ?: 1) - 1
+        if (remaining <= 0) depths.remove(bundle) else depths[bundle] = remaining
+        if (depths.isEmpty()) bundleUseDepth.remove()
+    }
+
+    private fun alreadyUsingBundleOnThisThread(bundle: String): Boolean =
+        (bundleUseDepth.get()[bundle] ?: 0) > 0
     /** The real synthesis tokens, grouped by voice so maintenance can stop system TTS as well as Speak. */
     private val activeVoiceTokens = HashMap<String, MutableSet<PocketTtsEngine.CancelToken>>()
     /** Tokens grouped by model so releasing one language cannot cancel another model's speech. */
@@ -66,7 +83,9 @@ class EngineManager(
         bundle: String,
         token: PocketTtsEngine.CancelToken? = null,
     ) = maintenanceLock.withLock {
-        while (voiceId in voicesUnderMaintenance || bundle in bundlesUnderMaintenance) {
+        while (voiceId in voicesUnderMaintenance ||
+            (bundle in bundlesUnderMaintenance && !alreadyUsingBundleOnThisThread(bundle))
+        ) {
             try {
                 maintenanceChanged.await()
             } catch (interrupted: InterruptedException) {
@@ -76,6 +95,7 @@ class EngineManager(
         }
         activeVoiceUses[voiceId] = (activeVoiceUses[voiceId] ?: 0) + 1
         activeBundleUses[bundle] = (activeBundleUses[bundle] ?: 0) + 1
+        enterBundleUse(bundle)
         if (token != null) {
             activeVoiceTokens.getOrPut(voiceId) { HashSet() }.add(token)
             activeBundleTokens.getOrPut(bundle) { HashSet() }.add(token)
@@ -84,7 +104,7 @@ class EngineManager(
 
     private fun beginBundleUse(bundle: String, token: PocketTtsEngine.CancelToken? = null) =
         maintenanceLock.withLock {
-            while (bundle in bundlesUnderMaintenance) {
+            while (bundle in bundlesUnderMaintenance && !alreadyUsingBundleOnThisThread(bundle)) {
                 try {
                     maintenanceChanged.await()
                 } catch (interrupted: InterruptedException) {
@@ -93,6 +113,7 @@ class EngineManager(
                 }
             }
             activeBundleUses[bundle] = (activeBundleUses[bundle] ?: 0) + 1
+            enterBundleUse(bundle)
             if (token != null) activeBundleTokens.getOrPut(bundle) { HashSet() }.add(token)
         }
 
@@ -106,6 +127,7 @@ class EngineManager(
             }
             val remaining = (activeBundleUses[bundle] ?: 1) - 1
             if (remaining <= 0) activeBundleUses.remove(bundle) else activeBundleUses[bundle] = remaining
+            leaveBundleUse(bundle)
             maintenanceChanged.signalAll()
         }
 
@@ -146,6 +168,7 @@ class EngineManager(
         if (remaining <= 0) activeVoiceUses.remove(voiceId) else activeVoiceUses[voiceId] = remaining
         val bundleRemaining = (activeBundleUses[bundle] ?: 1) - 1
         if (bundleRemaining <= 0) activeBundleUses.remove(bundle) else activeBundleUses[bundle] = bundleRemaining
+        leaveBundleUse(bundle)
         maintenanceChanged.signalAll()
     }
 
