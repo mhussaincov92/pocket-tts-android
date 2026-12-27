@@ -158,6 +158,7 @@ class PocketTtsService : TextToSpeechService() {
         }
         val params = SynthesisParams(
             temperature = prefs.systemTemperature,
+            lsdSteps = prefs.systemLsdSteps.takeIf { prefs.systemLsdStepsEnabled },
             seed = if (prefs.systemDeterministic) text.hashCode().toLong() else null,
             playbackRate = processor.speed,
         )
