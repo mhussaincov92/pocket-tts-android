@@ -158,6 +158,18 @@ class VoiceFeatureRegressionTest {
     }
 
     @Test
+    fun migratesPreviouslyStoredIntSamplerStepsToLong() {
+        context.getSharedPreferences("pocket_tts", Context.MODE_PRIVATE)
+            .edit().putInt("sys_lsd_steps", 256).commit()
+
+        val migrated = Prefs(context)
+
+        assertEquals(256L, migrated.systemLsdSteps)
+        assertEquals(256L, context.getSharedPreferences("pocket_tts", Context.MODE_PRIVATE)
+            .getLong("sys_lsd_steps", -1L))
+    }
+
+    @Test
     fun systemLsdOverrideDefaultsOffAndPersistsMaximumPositiveInteger() {
         assertFalse(prefs.systemLsdStepsEnabled)
         assertEquals(1L, prefs.systemLsdSteps)
