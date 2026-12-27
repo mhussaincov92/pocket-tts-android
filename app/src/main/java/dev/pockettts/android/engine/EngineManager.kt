@@ -291,8 +291,11 @@ class EngineManager(
     }
 
     private fun closeLoaded(l: Loaded) {
-        synchronized(lock) { l.voices.values.toList().also { l.voices.clear() } }.forEach { it.close() }
+        // Engine.close() takes the engine's synthesis/conditioning lock and waits for an
+        // in-flight ONNX operation to finish. Close conditioned voice tensors only afterwards;
+        // closing them first can race with synthesis still reading their KV-cache tensors.
         l.engine.close()
+        synchronized(lock) { l.voices.values.toList().also { l.voices.clear() } }.forEach { it.close() }
     }
 
     companion object {
