@@ -12,7 +12,7 @@ import dev.pockettts.core.Audio
 import dev.pockettts.core.AudioOps
 import dev.pockettts.core.PocketTtsEngine
 import dev.pockettts.core.SpeechRateProcessor
-import dev.pockettts.core.SynthesisParams
+import dev.pockettts.core.GenerationSettings
 import dev.pockettts.core.SynthesisStats
 import dev.pockettts.core.Wav
 import kotlinx.coroutines.Dispatchers
@@ -58,7 +58,7 @@ class SpeakViewModel(app: Application) : AndroidViewModel(app) {
 
     fun update(f: (SpeakUi) -> SpeakUi) = ui.update(f)
 
-    fun params(s: SpeakUi = ui.value) = SynthesisParams(
+    fun params(s: SpeakUi = ui.value): GenerationSettings = GenerationSettings(
         temperature = s.temperature,
         lsdSteps = s.lsdSteps.takeIf { s.customLsdSteps },
         eosThreshold = s.eosThreshold.takeIf { s.eosThresholdEnabled },
