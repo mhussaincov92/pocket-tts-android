@@ -74,6 +74,8 @@ class EngineManager(
     private val activeBundleTokens = HashMap<String, MutableMap<PocketTtsEngine.CancelToken, Int>>()
     private val voicesUnderMaintenance = HashSet<String>()
     private val bundlesUnderMaintenance = HashSet<String>()
+    /** Blocks new model work while all loaded/active model sessions are being released. */
+    private var allBundlesUnderMaintenance = false
     /** Tracks nested maintenance calls so a settings update can safely call release(bundle). */
     private val bundleMaintenanceDepth = ThreadLocal.withInitial { HashMap<String, Int>() }
 
@@ -110,7 +112,8 @@ class EngineManager(
         bundle: String,
         token: PocketTtsEngine.CancelToken? = null,
     ) = maintenanceLock.withLock {
-        while (voiceId in voicesUnderMaintenance ||
+        while (allBundlesUnderMaintenance ||
+            voiceId in voicesUnderMaintenance ||
             (bundle in bundlesUnderMaintenance && !alreadyUsingBundleOnThisThread(bundle))
         ) {
             try {
@@ -131,7 +134,9 @@ class EngineManager(
 
     private fun beginBundleUse(bundle: String, token: PocketTtsEngine.CancelToken? = null) =
         maintenanceLock.withLock {
-            while (bundle in bundlesUnderMaintenance && !alreadyUsingBundleOnThisThread(bundle)) {
+            while (allBundlesUnderMaintenance ||
+                (bundle in bundlesUnderMaintenance && !alreadyUsingBundleOnThisThread(bundle))
+            ) {
                 try {
                     maintenanceChanged.await()
                 } catch (interrupted: InterruptedException) {
@@ -442,12 +447,38 @@ class EngineManager(
     /** Unloads one model, or all of them (settings changed, model deleted, memory pressure). */
     fun release(bundle: String? = null) {
         if (bundle == null) {
-            // Also stop a job created by the UI that has not entered the synthesis call yet.
+            // Establish a process-wide barrier first, so a warm-up or new utterance cannot start
+            // on a model that was missed by a snapshot of the loaded-model map.
             current?.cancel()
-            val targets = maintenanceLock.withLock {
-                (synchronized(lock) { loaded.keys.toList() } + activeBundleUses.keys).distinct()
+            maintenanceOperationLock.withLock {
+                var claimed = false
+                try {
+                    val tokensToCancel = maintenanceLock.withLock {
+                        check(!allBundlesUnderMaintenance) { "All models are already being released." }
+                        allBundlesUnderMaintenance = true
+                        claimed = true
+                        activeBundleTokens.values.flatMap { it.keys }.distinct()
+                    }
+                    tokensToCancel.forEach { it.cancel() }
+                    maintenanceLock.withLock {
+                        try {
+                            while (activeBundleUses.values.any { it > 0 }) maintenanceChanged.await()
+                        } catch (interrupted: InterruptedException) {
+                            Thread.currentThread().interrupt()
+                            throw IllegalStateException("Interrupted while waiting for model use to stop.", interrupted)
+                        }
+                    }
+                    val victims = synchronized(lock) {
+                        loaded.values.toList().also { loaded.clear() }
+                    }
+                    victims.forEach(::closeLoaded)
+                } finally {
+                    if (claimed) maintenanceLock.withLock {
+                        allBundlesUnderMaintenance = false
+                        maintenanceChanged.signalAll()
+                    }
+                }
             }
-            targets.forEach { release(it) }
             return
         }
         withBundleMaintenance(bundle) {
