@@ -363,8 +363,10 @@ class EngineManager(
      */
     fun recondition(bundle: String, voiceId: String) {
         require(voiceId.startsWith("c:")) { "Only saved custom voices can be reconditioned." }
-        withBundleUse(bundle) {
-            withVoiceMaintenance(voiceId) {
+        withVoiceMaintenance(voiceId) {
+            // Acquire the model-use guard only after the maintenance-operation lock. Reversing
+            // this order lets a model-wide update wait on this use while this call waits on it.
+            withBundleUse(bundle) {
                 val loadedModel = load(bundle)
                 synchronized(bundleLock(bundle)) {
                     synchronized(lock) { loadedModel.voices.remove(voiceId)?.close() }
@@ -438,7 +440,9 @@ class EngineManager(
         if (bundle == null) {
             // Also stop a job created by the UI that has not entered the synthesis call yet.
             current?.cancel()
-            val targets = synchronized(lock) { loaded.keys.toList() }
+            val targets = maintenanceLock.withLock {
+                (synchronized(lock) { loaded.keys.toList() } + activeBundleUses.keys).distinct()
+            }
             targets.forEach { release(it) }
             return
         }
