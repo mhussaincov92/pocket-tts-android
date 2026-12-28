@@ -15,6 +15,7 @@ import dev.pockettts.core.SynthesisParams
 import dev.pockettts.core.SynthesisStats
 import dev.pockettts.core.VoicePrompt
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Executors
 import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.withLock
 
@@ -49,6 +50,10 @@ class EngineManager(
     private val maintenanceChanged = maintenanceLock.newCondition()
     /** Serialises maintenance operations while leaving ordinary speech on different voices concurrent. */
     private val maintenanceOperationLock = ReentrantLock()
+    /** Session/tensor cleanup runs away from Android's speech callback thread. */
+    private val memoryMaintenanceExecutor = Executors.newSingleThreadExecutor { runnable ->
+        Thread(runnable, "pocket-tts-memory-maintenance").apply { isDaemon = true }
+    }
     private val activeVoiceUses = HashMap<String, Int>()
     private val activeBundleUses = HashMap<String, Int>()
     /** Per-thread nesting lets a protected voice-studio task call normal synthesis without deadlocking. */
@@ -159,11 +164,7 @@ class EngineManager(
             maintenanceChanged.signalAll()
             remaining <= 0
         }
-        if (becameIdle) {
-            evictIdleVoices(bundle)
-            evictIdleModels()
-            applyPendingMemoryTrim()
-        }
+        if (becameIdle) scheduleMemoryMaintenance(bundle)
     }
 
     /**
@@ -547,6 +548,15 @@ class EngineManager(
                     maintenanceChanged.signalAll()
                 }
             }
+        }
+    }
+
+    /** Schedules potentially slow native-session/tensor cleanup away from TTS callbacks. */
+    private fun scheduleMemoryMaintenance(bundle: String) {
+        memoryMaintenanceExecutor.execute {
+            evictIdleVoices(bundle)
+            evictIdleModels()
+            applyPendingMemoryTrim()
         }
     }
 
