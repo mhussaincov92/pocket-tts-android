@@ -3,7 +3,6 @@ package dev.pockettts.android.data
 import android.content.Context
 import dev.pockettts.android.audio.AudioDecoder
 import dev.pockettts.core.Audio
-import dev.pockettts.core.AudioOps
 import dev.pockettts.core.PocketTtsEngine
 import dev.pockettts.core.VoicePrompt
 import dev.pockettts.core.Wav
@@ -672,12 +671,4 @@ class VoiceStore(private val context: Context) {
         VoiceOrigin.BLEND -> "Blended voice"
     } + if (m.note.isNotBlank()) " · ${m.note}" else ""
 
-    /** Prepares a clip for cloning: mono 24 kHz, trimmed, normalised, at most [maxSec] seconds. */
-    fun prepareReference(audio: Audio, maxSec: Double = 20.0): Audio {
-        require(maxSec in 1.0..20.0) { "Reference length must be between 1 and 20 seconds." }
-        var pcm = if (audio.sampleRate != 24000) AudioOps.resample(audio.samples, audio.sampleRate, 24000) else audio.samples
-        pcm = AudioOps.trimSilence(pcm, 24000)
-        if (pcm.size > maxSec * 24000) pcm = pcm.copyOf((maxSec * 24000).toInt())
-        return Audio(AudioOps.normalize(pcm, 0.9f), 24000)
-    }
 }
