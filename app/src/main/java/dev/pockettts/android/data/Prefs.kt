@@ -7,6 +7,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import kotlin.math.ceil
 
 /** Settings shared by the companion app and the system TTS service (same process). */
 class Prefs(context: Context) : VoiceSettingsRepository {
@@ -163,7 +164,7 @@ class Prefs(context: Context) : VoiceSettingsRepository {
 
     override fun conditioningMaxFrames(bundle: String, frameRate: Double): Int {
         require(frameRate.isFinite() && frameRate > 0.0)
-        return (conditioningMaxSeconds(bundle) * frameRate).toInt().coerceAtLeast(1)
+        return ceil(conditioningMaxSeconds(bundle) * frameRate).toInt().coerceAtLeast(1)
     }
 
     override fun conditioningCacheEnabled(bundle: String): Boolean =
