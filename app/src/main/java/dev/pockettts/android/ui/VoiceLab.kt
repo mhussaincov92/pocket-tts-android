@@ -43,18 +43,26 @@ class VoiceLab(private val app: PocketApp) {
         origin: VoiceOrigin,
         note: String = "",
         maxReferenceSeconds: Double = 20.0,
-    ): VoiceDraft = engines.withBundleUse(bundle) {
+        token: PocketTtsEngine.CancelToken? = null,
+    ): VoiceDraft = engines.withBundleUse(bundle, token) {
         require(maxReferenceSeconds in 1.0..20.0) { "Reference length must be between 1 and 20 seconds." }
-        // Keep the selected source clip before processing. Imported audio is already decoded
-        // to mono by AudioDecoder; this preserves its samples before app-side trimming/resampling.
+        check(token?.isCancelled != true) { "Cancelled" }
+        // Keep the selected decoded source. Reuse its array when the decoder/recorder has
+        // already applied the selected limit; only allocate when a longer clip needs trimming.
         val maxSamples = (maxReferenceSeconds * audio.sampleRate).toInt()
-        val original = Audio(audio.samples.copyOf(minOf(audio.samples.size, maxSamples)), audio.sampleRate)
+        val original = if (audio.samples.size <= maxSamples) audio
+            else Audio(audio.samples.copyOf(maxSamples), audio.sampleRate)
         val options = app.voiceSettings.referenceProcessingOptions().copy(maxReferenceSeconds = maxReferenceSeconds)
         val prepared = app.voices.prepareReference(original, options)
+        check(token?.isCancelled != true) { "Cancelled" }
         val ref = prepared.audio
         require(ref.durationSec >= 1.0) { "Need at least 1 second of speech (got ${"%.1f".format(ref.durationSec)} s)." }
         val engine = engines.engine(bundle)
+        // ONNX encoding is one native inference call, so it cannot be interrupted halfway.
+        // Check before and immediately afterwards to avoid retaining/saving a cancelled draft.
+        check(token?.isCancelled != true) { "Cancelled" }
         val encoded = engine.encodeVoiceWithInfo(ref)
+        check(token?.isCancelled != true) { "Cancelled" }
         val info = VoiceConditioningInfo(
             bundle = bundle,
             inputDurationSeconds = encoded.inputDurationSeconds,
@@ -91,7 +99,7 @@ class VoiceLab(private val app: PocketApp) {
         check(!token.isCancelled) { "Cancelled" }
         val shifted = Audio(AudioOps.tapeShift(spoken.samples, 24000, semitones), 24000)
         val name = app.voices.displayName(baseVoice)
-        return clone(bundle, shifted, VoiceOrigin.REMIX, "from $name, ${"%+.1f".format(semitones)} st").let {
+        return clone(bundle, shifted, VoiceOrigin.REMIX, "from $name, ${"%+.1f".format(semitones)} st", token = token).let {
             VoiceDraft(
                 it.bundle, it.originalRecording, it.reference, it.embedding, VoiceOrigin.REMIX, it.note,
                 it.processingOptions, it.conditioningInfo,
