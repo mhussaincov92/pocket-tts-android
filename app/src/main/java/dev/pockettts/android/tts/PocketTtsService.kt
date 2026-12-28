@@ -82,11 +82,37 @@ internal class SynthesisOutputException(
     message: String = "Android rejected a synthesized audio buffer.",
 ) : IllegalStateException(message)
 
+/** A failure in the service-side audio conversion/filter callback, not a user stop. */
+internal class SynthesisAudioProcessingException(cause: Throwable) :
+    IllegalStateException("Failed to process synthesized audio.", cause)
+
+/**
+ * Runs service-side PCM processing and delivery as one guarded callback. The core engine waits
+ * for its latent producer before returning; cancel first on callback failure so it does not keep
+ * generating audio that the service can no longer consume.
+ */
+internal fun processAndDeliverSynthesisChunk(
+    token: PocketTtsEngine.CancelToken,
+    pcm: FloatArray,
+    process: (FloatArray) -> FloatArray,
+    deliver: (FloatArray) -> Unit,
+) {
+    try {
+        deliver(process(pcm))
+    } catch (failure: Throwable) {
+        token.cancel()
+        if (failure is SynthesisOutputException) throw failure
+        throw SynthesisAudioProcessingException(failure)
+    }
+}
+
 internal fun synthesisErrorCode(error: Throwable, tokenCancelled: Boolean): Int? =
     when {
         // Output failures cancel generation to release the model producer, but must still reach
         // Android as ERROR_OUTPUT rather than being mistaken for an ordinary user stop.
         error is SynthesisOutputException -> TextToSpeech.ERROR_OUTPUT
+        // Processing failures also cancel the token to stop the producer, but remain errors.
+        error is SynthesisAudioProcessingException -> TextToSpeech.ERROR_SYNTHESIS
         tokenCancelled -> null
         else -> TextToSpeech.ERROR_SYNTHESIS
     }
@@ -294,8 +320,8 @@ class PocketTtsService : TextToSpeechService() {
                 deliverSynthesisBytes(callback, token, Wav.toPcm16(pcm), maxBuf)
             }
 
-            val stats = app.engines.synthesize(bundle, voice, text, params, token) {
-                send(processor.process(it))
+            val stats = app.engines.synthesize(bundle, voice, text, params, token) { pcm ->
+                processAndDeliverSynthesisChunk(token, pcm, processor::process, ::send)
             }
             send(processor.flush())
             // Utterance text can contain private screen content; never include it in logs.

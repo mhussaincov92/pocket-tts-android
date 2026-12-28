@@ -19,6 +19,8 @@ import dev.pockettts.android.data.VoiceEncodingMemoryPolicy
 import dev.pockettts.android.audio.StreamingWavWriter
 import dev.pockettts.android.engine.EngineManager
 import dev.pockettts.android.tts.SynthesisCallbackCompletion
+import dev.pockettts.android.tts.SynthesisAudioProcessingException
+import dev.pockettts.android.tts.processAndDeliverSynthesisChunk
 import dev.pockettts.android.tts.SynthesisOutputException
 import dev.pockettts.android.tts.SynthesisStopGate
 import dev.pockettts.android.tts.synthesisErrorCode
@@ -439,6 +441,42 @@ class VoiceFeatureRegressionTest {
         val token = PocketTtsEngine.CancelToken()
         val failure = runCatching {
             deliverSynthesisBytes(callback, token, byteArrayOf(1), maxBufferSize = 0)
+        }.exceptionOrNull()
+
+        assertTrue(failure is SynthesisOutputException)
+        assertTrue(token.isCancelled)
+        assertEquals(TextToSpeech.ERROR_OUTPUT, synthesisErrorCode(failure!!, token.isCancelled))
+    }
+
+    @Test
+    fun systemTtsProcessingFailureCancelsProducerAndRemainsSynthesisError() {
+        val token = PocketTtsEngine.CancelToken()
+        var delivered = false
+        val failure = runCatching {
+            processAndDeliverSynthesisChunk(
+                token = token,
+                pcm = floatArrayOf(0.1f, 0.2f),
+                process = { throw IllegalStateException("pitch processing failed") },
+                deliver = { delivered = true },
+            )
+        }.exceptionOrNull()
+
+        assertTrue(failure is SynthesisAudioProcessingException)
+        assertTrue("A failed processing callback must stop model generation", token.isCancelled)
+        assertFalse("Audio must not be delivered after processing fails", delivered)
+        assertEquals(TextToSpeech.ERROR_SYNTHESIS, synthesisErrorCode(failure!!, token.isCancelled))
+    }
+
+    @Test
+    fun systemTtsProcessingWrapperPreservesOutputFailureClassification() {
+        val token = PocketTtsEngine.CancelToken()
+        val failure = runCatching {
+            processAndDeliverSynthesisChunk(
+                token = token,
+                pcm = floatArrayOf(0.1f),
+                process = { it },
+                deliver = { throw SynthesisOutputException() },
+            )
         }.exceptionOrNull()
 
         assertTrue(failure is SynthesisOutputException)
