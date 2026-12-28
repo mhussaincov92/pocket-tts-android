@@ -13,6 +13,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -239,7 +240,10 @@ class VoiceFeatureUiRegressionTest {
     fun systemSpeechAdvancedControlsAreScreenReaderReachableAndPersist() {
         compose.setContent { MaterialTheme { SettingsScreen(app) } }
 
-        compose.onNode(hasContentDescription("Use a custom end-of-speech threshold for system speech", substring = true).and(isToggleable())).performClick()
+        val endOfSpeechSwitch = compose.onNode(
+            hasContentDescription("Use a custom end-of-speech threshold for system speech", substring = true).and(isToggleable()),
+        )
+        endOfSpeechSwitch.performScrollTo().performClick()
         waitForTag("system-eos-threshold")
         compose.onNodeWithTag("system-eos-threshold").performTextReplacement("-5.5")
         compose.waitForIdle()
@@ -258,9 +262,9 @@ class VoiceFeatureUiRegressionTest {
             hasContentDescription("Limit random generation noise in Speak", substring = true).and(isToggleable()),
         )
         noiseClampSwitch.assertIsOff()
-        noiseClampSwitch.performClick()
-        noiseClampSwitch.assertIsOn()
+        noiseClampSwitch.performScrollTo().performClick()
         waitForTag("speak-noise-clamp")
+        noiseClampSwitch.assertIsOn()
         compose.onNodeWithTag("speak-noise-clamp").performTextReplacement("0.5")
         compose.onNodeWithTag("speak-min-frames-eos").performTextReplacement("8")
         compose.waitForIdle()
@@ -276,7 +280,9 @@ class VoiceFeatureUiRegressionTest {
         compose.setContent { MaterialTheme { VoicesScreen(app, openModels = {}) } }
         compose.onNodeWithText("Voice preparation and conditioning settings").performClick()
 
-        compose.onNode(hasContentDescription("Reduce quiet background noise in the voice reference", substring = true).and(isToggleable())).performClick()
+        compose.onNode(
+            hasContentDescription("Reduce quiet background noise in the voice reference", substring = true).and(isToggleable()),
+        ).performScrollTo().performClick()
         compose.waitUntil(timeoutMillis = 15_000) {
             app.prefs.referenceProcessingOptions().noiseReductionEnabled
         }
@@ -292,12 +298,12 @@ class VoiceFeatureUiRegressionTest {
     fun conditioningLimitRequiresApplyAndReportsModelFrames() {
         compose.setContent { MaterialTheme { VoicesScreen(app, openModels = {}) } }
         compose.onNodeWithText("Voice preparation and conditioning settings").performClick()
-        compose.onNodeWithTag("conditioning-max-seconds").performTextReplacement("12")
+        compose.onNodeWithTag("conditioning-max-seconds").performScrollTo().performTextReplacement("12")
         compose.waitForIdle()
 
         assertEquals(16.0, app.prefs.conditioningMaxSeconds(spec.id), 0.001)
         compose.onNodeWithTag("apply-conditioning-limit").assertIsEnabled()
-        compose.onNodeWithTag("apply-conditioning-limit").performClick()
+        compose.onNodeWithTag("apply-conditioning-limit").performScrollTo().performClick()
         compose.waitUntil(timeoutMillis = 15_000) {
             app.prefs.conditioningMaxSeconds(spec.id) == 12.0
         }
@@ -312,7 +318,9 @@ class VoiceFeatureUiRegressionTest {
         compose.setContent { MaterialTheme { VoicesScreen(app, openModels = {}) } }
         compose.onNodeWithText("Voice preparation and conditioning settings").performClick()
 
-        compose.onNode(hasContentDescription("Save and reuse speaker embedding cache for this model", substring = true).and(isToggleable())).performClick()
+        compose.onNode(
+            hasContentDescription("Save and reuse speaker embedding cache for this model", substring = true).and(isToggleable()),
+        ).performScrollTo().performClick()
         compose.waitUntil(timeoutMillis = 15_000) {
             !app.prefs.conditioningCacheEnabled(spec.id)
         }
