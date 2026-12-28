@@ -682,6 +682,8 @@ class VoiceFeatureRegressionTest {
         assertEquals(options, reloaded.referenceProcessingOptions())
         assertEquals(12.0, reloaded.conditioningMaxSeconds("en-test"), 0.001)
         assertEquals(150, reloaded.conditioningMaxFrames("en-test", 12.5))
+        reloaded.setConditioningMaxSeconds("en-fractional", 16.1)
+        assertEquals(202, reloaded.conditioningMaxFrames("en-fractional", 12.5))
         assertFalse(reloaded.conditioningCacheEnabled("en-test"))
     }
 
