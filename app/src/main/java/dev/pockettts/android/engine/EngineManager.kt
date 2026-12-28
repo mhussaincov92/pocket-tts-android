@@ -18,6 +18,7 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.withLock
+import kotlin.math.ceil
 
 /**
  * Owns the loaded models and their conditioned voices. The two most recently used models stay
@@ -303,8 +304,18 @@ class EngineManager(
             loadedOrNull(bundle)?.let { return it }
             require(models.isInstalled(bundle)) { "Model $bundle is not installed" }
             val modelConfig = BundleConfig.load(File(models.dir(bundle), "bundle.json"))
+            val maxVoiceFrames = voiceSettings.conditioningMaxFrames(bundle, modelConfig.frameRate)
+            // Keep enough transformer positions for the selected voice limit, one optional BOS
+            // frame, a complete text chunk, and the audio frames that chunk can request. The
+            // everyday 16-second default still fits the existing 512-position cache; a deliberate
+            // 20-second setting gets a modestly larger cache when the model export permits it.
+            val maxAudioFrames = ceil((modelConfig.maxTokenPerChunk / 3.0 + 2.0) * modelConfig.frameRate).toInt()
+            val bosFrames = if (modelConfig.insertBosBeforeVoice) 1 else 0
+            val requiredKvCache = maxVoiceFrames + bosFrames + modelConfig.maxTokenPerChunk + maxAudioFrames + 2
+            val kvCacheLength = minOf(modelConfig.kvCacheLength, maxOf(512, requiredKvCache))
             val opts = EngineOptions(
-                maxVoiceFrames = voiceSettings.conditioningMaxFrames(bundle, modelConfig.frameRate),
+                maxVoiceFrames = maxVoiceFrames,
+                kvCacheLength = kvCacheLength,
                 lmThreads = prefs.lmThreads.coerceIn(1, 8),
                 decoderThreads = 2,
                 decoderPrecision = if (prefs.int8Decoder) EngineOptions.Precision.INT8 else EngineOptions.Precision.FP32,
