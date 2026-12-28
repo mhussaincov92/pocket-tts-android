@@ -32,12 +32,9 @@ class EngineManager(
     private val conditioning: VoiceConditioningManager = VoiceConditioningManager(voices),
 ) {
     private class Loaded(val engine: PocketTtsEngine) {
-        val voices = object : LinkedHashMap<String, PocketTtsEngine.ConditionedVoice>(4, 0.75f, true) {
-            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, PocketTtsEngine.ConditionedVoice>): Boolean {
-                if (size > MAX_VOICES) { eldest.value.close(); return true }
-                return false
-            }
-        }
+        // Access-ordered LRU. Trimming is explicit so an active utterance's KV tensors are never
+        // closed merely because another voice was conditioned.
+        val voices = LinkedHashMap<String, PocketTtsEngine.ConditionedVoice>(4, 0.75f, true)
     }
 
     /** Guards [loaded]; never held while a model loads or speaks. */
@@ -156,7 +153,10 @@ class EngineManager(
             maintenanceChanged.signalAll()
             remaining <= 0
         }
-        if (becameIdle) evictIdleModels()
+        if (becameIdle) {
+            evictIdleVoices(bundle)
+            evictIdleModels()
+        }
     }
 
     /**
@@ -198,7 +198,10 @@ class EngineManager(
             maintenanceChanged.signalAll()
             bundleRemaining <= 0
         }
-        if (becameIdle) evictIdleModels()
+        if (becameIdle) {
+            evictIdleVoices(bundle)
+            evictIdleModels()
+        }
     }
 
     /**
@@ -353,6 +356,7 @@ class EngineManager(
             val cv = eng.conditionVoice(prompt)
             Log.i(TAG, "Conditioned $voiceId for $bundle in ${(System.nanoTime() - t0) / 1_000_000} ms")
             synchronized(lock) { l.voices[voiceId] = cv }
+            evictIdleVoices(bundle)
             return cv
         }
     }
@@ -489,6 +493,27 @@ class EngineManager(
                 }
             }
         }
+    }
+
+    /**
+     * Keeps the most recently used three conditioned voices when possible, but never closes a
+     * voice whose KV cache is being used by an active utterance. Busy caches may temporarily
+     * exceed the target and are trimmed when the utterance finishes.
+     */
+    private fun evictIdleVoices(bundle: String) {
+        val toClose = maintenanceLock.withLock {
+            val activeVoiceIds = activeVoiceUses.filterValues { it > 0 }.keys
+            synchronized(lock) {
+                val model = loaded[bundle] ?: return@withLock emptyList()
+                val removed = ArrayList<PocketTtsEngine.ConditionedVoice>()
+                while (model.voices.size > MAX_VOICES) {
+                    val candidate = model.voices.keys.firstOrNull { it !in activeVoiceIds } ?: break
+                    model.voices.remove(candidate)?.let(removed::add)
+                }
+                removed
+            }
+        }
+        toClose.forEach { it.close() }
     }
 
     /**
