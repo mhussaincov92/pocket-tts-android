@@ -351,6 +351,22 @@ class VoiceFeatureRegressionTest {
     }
 
     @Test
+    fun systemTtsModelLookupFailureStillFinishesTheAndroidSynthesisCallback() {
+        val callback = RecordingTtsCallback()
+        val completion = SynthesisCallbackCompletion(callback)
+        val lookupFailure = IllegalStateException("Model metadata could not be read")
+        val errorCode = synthesisErrorCode(lookupFailure, tokenCancelled = false)
+
+        assertEquals(TextToSpeech.ERROR_SYNTHESIS, errorCode)
+        completion.fail(errorCode!!)
+
+        assertEquals(
+            listOf("error:${TextToSpeech.ERROR_SYNTHESIS}", "done"),
+            callback.events,
+        )
+    }
+
+    @Test
     fun systemTtsErrorAlwaysFinishesTheAndroidSynthesisCallback() {
         val callback = RecordingTtsCallback()
         val completion = SynthesisCallbackCompletion(callback)

@@ -8,7 +8,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material3.Card
@@ -35,8 +34,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -86,33 +83,24 @@ fun AccessibleSwitchRow(
     modifier: Modifier = Modifier,
     testTag: String? = null,
 ) {
-    val rowModifier = modifier
-        .fillMaxWidth()
-        .toggleable(
-            value = checked,
-            role = Role.Switch,
-            onValueChange = onCheckedChange,
-        )
-        .semantics(mergeDescendants = true) {
-            contentDescription = accessibleDescription
-        }
+    val switchModifier = Modifier
+        .semantics { contentDescription = accessibleDescription }
+        .then(if (testTag == null) Modifier else Modifier.testTag(testTag))
     Row(
-        modifier = if (testTag == null) rowModifier else rowModifier.testTag(testTag),
+        modifier = modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(Modifier.weight(1f)) {
             Text(title)
             Text(description, style = MaterialTheme.typography.bodySmall)
         }
-        // The row owns the accessible toggle action. Clear the visual Switch's nested semantics
-        // so TalkBack does not encounter two separate controls for the same setting.
+        // Use Material's native Switch as the sole interactive and screen-reader control.
+        // The description supplies the full setting context; the component supplies its own
+        // checked state, switch role, keyboard handling and accessibility toggle action.
         Switch(
             checked = checked,
-            // The containing row owns both touch and screen-reader toggle actions. Keeping this
-            // visual indicator non-clickable prevents a nested switch from handling the same tap.
-            onCheckedChange = null,
-            enabled = true,
-            modifier = Modifier.clearAndSetSemantics { },
+            onCheckedChange = onCheckedChange,
+            modifier = switchModifier,
         )
     }
 }
