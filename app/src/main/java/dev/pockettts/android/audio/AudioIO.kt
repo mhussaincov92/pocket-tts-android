@@ -13,6 +13,7 @@ import android.media.MediaRecorder
 import android.net.Uri
 import dev.pockettts.core.Audio
 import java.nio.ByteOrder
+import java.util.concurrent.CancellationException
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.sqrt
@@ -123,7 +124,12 @@ class VoiceRecorder(private val sampleRate: Int = 24000) {
 }
 
 /** Decodes supported audio files to a bounded mono float buffer without retaining multichannel PCM bytes. */
-    fun decode(context: Context, uri: Uri, maxSeconds: Double = 60.0): Audio {
+    fun decode(
+        context: Context,
+        uri: Uri,
+        maxSeconds: Double = 60.0,
+        isCancelled: () -> Boolean = { false },
+    ): Audio {
         require(maxSeconds.isFinite() && maxSeconds > 0.0) { "Maximum audio length must be positive and finite." }
         val ex = MediaExtractor()
         var codec: MediaCodec? = null
@@ -173,6 +179,7 @@ class VoiceRecorder(private val sampleRate: Int = 24000) {
             var outputDone = false
             val info = MediaCodec.BufferInfo()
             while (!outputDone && framesWritten < maxFrames) {
+                if (isCancelled()) throw CancellationException("Audio import was cancelled.")
                 if (!inputDone) {
                     val inputIndex = codec.dequeueInputBuffer(10_000)
                     if (inputIndex >= 0) {
@@ -241,6 +248,7 @@ class VoiceRecorder(private val sampleRate: Int = 24000) {
                 }
             }
 
+            if (isCancelled()) throw CancellationException("Audio import was cancelled.")
             require(framesWritten > 0) { "The selected audio file contains no decodable audio." }
             val samples = if (framesWritten == mono.size) mono else mono.copyOf(framesWritten)
             return Audio(samples, rate)
