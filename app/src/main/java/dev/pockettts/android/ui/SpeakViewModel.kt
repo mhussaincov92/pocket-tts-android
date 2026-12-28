@@ -87,7 +87,6 @@ class SpeakViewModel(app: Application) : AndroidViewModel(app) {
                 ui.update { it.copy(phase = "Preparing voice…", chunks = eng.planChunks(text, params(s)).map { c -> c.text }) }
                 if (t.isCancelled) return@launch
                 ui.update { it.copy(phase = "Preparing voice and starting speech…") }
-                p = PcmPlayer().also { player = it }
                 val exportDir = File(pocket.cacheDir, "exports").apply { mkdirs() }
                 val export = File.createTempFile("pocket-tts-", ".wav", exportDir)
                 val wavWriter = StreamingWavWriter(export, 24000)
