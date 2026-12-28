@@ -7,14 +7,12 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import dev.pockettts.android.PocketApp
 import dev.pockettts.android.audio.PcmPlayer
+import dev.pockettts.android.audio.StreamingWavWriter
 import dev.pockettts.android.data.Catalog
-import dev.pockettts.core.Audio
-import dev.pockettts.core.AudioOps
 import dev.pockettts.core.PocketTtsEngine
 import dev.pockettts.core.SpeechRateProcessor
 import dev.pockettts.core.GenerationSettings
 import dev.pockettts.core.SynthesisStats
-import dev.pockettts.core.Wav
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
@@ -54,7 +52,7 @@ class SpeakViewModel(app: Application) : AndroidViewModel(app) {
     val ui = MutableStateFlow(SpeakUi())
     private var token: PocketTtsEngine.CancelToken? = null
     private var player: PcmPlayer? = null
-    private var lastAudio: Audio? = null
+    private var lastAudioFile: File? = null
 
     fun update(f: (SpeakUi) -> SpeakUi) = ui.update(f)
 
@@ -74,34 +72,44 @@ class SpeakViewModel(app: Application) : AndroidViewModel(app) {
 
     fun speak(bundle: String, voiceId: String) {
         stop()
+        lastAudioFile?.delete()
+        lastAudioFile = null
         val s = ui.value
         val text = s.text.ifBlank { Catalog.sampleText(bundle) }
         val t = pocket.engines.newJob()
         token = t
-        ui.update { it.copy(busy = true, phase = "Loading model…", error = null, stats = null) }
+        ui.update { it.copy(busy = true, phase = "Loading model…", error = null, stats = null, hasAudio = false) }
         viewModelScope.launch(Dispatchers.Default) {
-            val out = ArrayList<FloatArray>()
             var p: PcmPlayer? = null
+            var writer: StreamingWavWriter? = null
             try {
                 val eng = pocket.engines.engine(bundle)
                 ui.update { it.copy(phase = "Preparing voice…", chunks = eng.planChunks(text, params(s)).map { c -> c.text }) }
                 if (t.isCancelled) return@launch
                 ui.update { it.copy(phase = "Preparing voice and starting speech…") }
                 p = PcmPlayer().also { player = it }
+                val export = File.createTempFile("pocket-tts-", ".wav", pocket.cacheDir)
+                writer = StreamingWavWriter(export, 24000)
                 val proc = SpeechRateProcessor(24000).apply { speed = s.speed; pitch = s.pitch }
                 val stats = pocket.engines.synthesize(bundle, voiceId, text, params(s), t) { pcm ->
-                    val o = proc.process(pcm)
-                    out.add(o)
-                    p.write(o)
+                    val processed = proc.process(pcm)
+                    writer.write(processed)
+                    p.write(processed)
                 }
                 val tail = proc.flush()
-                out.add(tail); p.write(tail)
-                lastAudio = Audio(AudioOps.concat(out), 24000)
-                ui.update { it.copy(stats = stats, hasAudio = true, phase = "Playing…") }
-                p.drain()
+                writer.write(tail)
+                p.write(tail)
+                if (!t.isCancelled && !stats.cancelled) {
+                    lastAudioFile = writer.finish()
+                    ui.update { it.copy(stats = stats, hasAudio = true, phase = "Playing…") }
+                    p.drain()
+                } else {
+                    ui.update { it.copy(stats = stats, hasAudio = false, phase = "Speech cancelled.") }
+                }
             } catch (e: Throwable) {
-                ui.update { it.copy(error = e.message ?: e.toString()) }
+                ui.update { it.copy(error = e.message ?: e.toString(), hasAudio = lastAudioFile?.isFile == true) }
             } finally {
+                writer?.close()
                 p?.stop()
                 if (token === t) ui.update { it.copy(busy = false, phase = "") }
             }
@@ -115,16 +123,17 @@ class SpeakViewModel(app: Application) : AndroidViewModel(app) {
         ui.update { it.copy(busy = false, phase = "") }
     }
 
-    /** Writes the last result to a WAV in the cache and returns a share intent for it. */
+    /** Returns the WAV that was written incrementally while the last utterance was generated. */
     fun shareIntent(): Intent? {
-        val a = lastAudio ?: return null
-        val dir = File(pocket.cacheDir, "exports").apply { mkdirs() }
-        val f = File(dir, "pocket-tts-${System.currentTimeMillis()}.wav")
-        Wav.write(f, a)
+        val f = lastAudioFile?.takeIf { it.isFile } ?: return null
         val uri = FileProvider.getUriForFile(pocket, "${pocket.packageName}.files", f)
         return Intent(Intent.ACTION_SEND).setType("audio/wav").putExtra(Intent.EXTRA_STREAM, uri)
             .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
     }
 
-    override fun onCleared() { stop() }
+    override fun onCleared() {
+        stop()
+        lastAudioFile?.delete()
+        lastAudioFile = null
+    }
 }
