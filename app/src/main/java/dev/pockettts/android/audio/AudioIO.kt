@@ -181,7 +181,7 @@ class VoiceRecorder(private val sampleRate: Int = 24000) {
             running = false
             rec.stop(); rec.release()
         }
-        return Audio(out.copyOf(count), sampleRate)
+        return Audio(if (count == out.size) out else out.copyOf(count), sampleRate)
     }
 
     fun stop() { running = false }
