@@ -506,13 +506,15 @@ class EngineManager(
             else -> return
         }
         val requestedLevel = if (severity == 1) callbacks.TRIM_MEMORY_RUNNING_LOW else callbacks.TRIM_MEMORY_RUNNING_CRITICAL
-        pendingMemoryTrimLevel = maxOf(pendingMemoryTrimLevel, requestedLevel)
+        maintenanceLock.withLock {
+            pendingMemoryTrimLevel = maxOf(pendingMemoryTrimLevel, requestedLevel)
+        }
         applyPendingMemoryTrim()
     }
 
     /** Retries a deferred trim when a previously busy model becomes idle. */
     private fun applyPendingMemoryTrim() {
-        val level = pendingMemoryTrimLevel
+        val level = maintenanceLock.withLock { pendingMemoryTrimLevel }
         if (level == 0) return
         val loadedBundles = synchronized(lock) { loaded.keys.toList() }
         val idle = maintenanceLock.withLock {
@@ -524,10 +526,11 @@ class EngineManager(
             idle.take(1)
         }
         targets.forEach { releaseIfIdle(it) }
-        val hasActiveModels = maintenanceLock.withLock {
-            activeBundleUses.values.any { it > 0 } || bundlesUnderMaintenance.isNotEmpty()
+        maintenanceLock.withLock {
+            val hasActiveModels =
+                activeBundleUses.values.any { it > 0 } || bundlesUnderMaintenance.isNotEmpty()
+            if (!hasActiveModels && pendingMemoryTrimLevel == level) pendingMemoryTrimLevel = 0
         }
-        if (!hasActiveModels) pendingMemoryTrimLevel = 0
     }
 
     /** Marks an idle model unavailable before closing it, so a new request waits and reloads cleanly. */
