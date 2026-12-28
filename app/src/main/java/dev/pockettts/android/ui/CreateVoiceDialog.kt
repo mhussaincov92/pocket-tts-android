@@ -125,7 +125,14 @@ fun CreateVoiceDialog(app: PocketApp, bundle: String, mode: CreateMode, onDismis
                                 enabled = working == null,
                             )
                             Text(
-                                "Choose between 1 and 20 seconds. Recording stops at this limit; imported audio is trimmed to the same maximum.",
+                                "Choose between 1 and 20 seconds. Recording stops at this limit; imported audio is decoded only up to the same maximum.",
+                                style = MaterialTheme.typography.bodySmall,
+                            )
+                            val conditioningSeconds = app.voiceSettings.conditioningMaxSeconds(bundle)
+                            val frameRate = app.models.config(bundle)?.frameRate ?: 12.5
+                            val conditioningFrames = app.voiceSettings.conditioningMaxFrames(bundle, frameRate)
+                            Text(
+                                "Important for longer clips: this model currently sends up to ${"%.1f".format(conditioningSeconds)} seconds ($conditioningFrames frames) into the voice encoder. A 20-second recording can still be kept as the original, but only the conditioning limit is used to build the voice. Increase the conditioning limit in Voice preparation and conditioning settings before cloning when you want to use more than 15 seconds.",
                                 style = MaterialTheme.typography.bodySmall,
                             )
                         }
