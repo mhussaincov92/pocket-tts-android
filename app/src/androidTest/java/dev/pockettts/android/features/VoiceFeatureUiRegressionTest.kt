@@ -203,8 +203,7 @@ class VoiceFeatureUiRegressionTest {
     fun systemSpeechAdvancedControlsAreScreenReaderReachableAndPersist() {
         compose.setContent { MaterialTheme { SettingsScreen(app) } }
 
-        compose.onNode(hasContentDescription("Use a custom end-of-speech threshold for system speech", substring = true).and(isToggleable()))
-            .performClick()
+        compose.onNodeWithTag("system-eos-threshold-toggle").assert(isToggleable()).performClick()
         waitForTag("system-eos-threshold")
         compose.onNodeWithTag("system-eos-threshold").performTextReplacement("-5.5")
         compose.waitForIdle()
@@ -219,7 +218,7 @@ class VoiceFeatureUiRegressionTest {
         compose.setContent { MaterialTheme { SpeakScreen(app, openModels = {}) } }
         compose.onNodeWithText("Generation settings").performClick()
 
-        compose.onNode(hasContentDescription("Limit random generation noise in Speak", substring = true).and(isToggleable())).performClick()
+        compose.onNodeWithTag("speak-noise-clamp-toggle").assert(isToggleable()).performClick()
         waitForTag("speak-noise-clamp")
         compose.onNodeWithTag("speak-noise-clamp").performTextReplacement("0.5")
         compose.onNodeWithTag("speak-min-frames-eos").performTextReplacement("8")
@@ -236,8 +235,7 @@ class VoiceFeatureUiRegressionTest {
         compose.setContent { MaterialTheme { VoicesScreen(app, openModels = {}) } }
         compose.onNodeWithText("Voice preparation and conditioning settings").performClick()
 
-        compose.onNode(hasContentDescription("Reduce quiet background noise in the voice reference", substring = true).and(isToggleable()))
-            .performClick()
+        compose.onNodeWithTag("reference-noise-reduction-toggle").assert(isToggleable()).performClick()
         compose.waitUntil(timeoutMillis = 15_000) {
             app.prefs.referenceProcessingOptions().noiseReductionEnabled
         }
@@ -273,8 +271,7 @@ class VoiceFeatureUiRegressionTest {
         compose.setContent { MaterialTheme { VoicesScreen(app, openModels = {}) } }
         compose.onNodeWithText("Voice preparation and conditioning settings").performClick()
 
-        compose.onNode(hasContentDescription("Save and reuse speaker embedding cache for this model", substring = true).and(isToggleable()))
-            .performClick()
+        compose.onNodeWithTag("conditioning-cache-toggle").assert(isToggleable()).performClick()
         compose.waitUntil(timeoutMillis = 15_000) {
             !app.prefs.conditioningCacheEnabled(spec.id)
         }

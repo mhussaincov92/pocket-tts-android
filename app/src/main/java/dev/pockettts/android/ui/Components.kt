@@ -108,7 +108,10 @@ fun AccessibleSwitchRow(
         // so TalkBack does not encounter two separate controls for the same setting.
         Switch(
             checked = checked,
-            onCheckedChange = onCheckedChange,
+            // The containing row owns both touch and screen-reader toggle actions. Keeping this
+            // visual indicator non-clickable prevents a nested switch from handling the same tap.
+            onCheckedChange = null,
+            enabled = true,
             modifier = Modifier.clearAndSetSemantics { },
         )
     }

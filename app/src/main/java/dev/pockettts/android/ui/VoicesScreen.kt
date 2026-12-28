@@ -267,6 +267,7 @@ fun VoicesScreen(app: PocketApp, openModels: () -> Unit) {
                         "Uses a lightweight noise gate to turn down very quiet sections. It is not studio-quality noise removal and can soften quiet syllables if set too strongly.",
                         processingOptions.noiseReductionEnabled,
                         "Reduce quiet background noise in the voice reference",
+                        testTag = "reference-noise-reduction-toggle",
                     ) { app.voiceSettings.setReferenceProcessingOptions(processingOptions.copy(profile = ReferenceAudioProfile.CUSTOM, noiseReductionEnabled = it)) }
                     if (processingOptions.noiseReductionEnabled) {
                         LabeledSlider(
@@ -346,6 +347,7 @@ fun VoicesScreen(app: PocketApp, openModels: () -> Unit) {
                         "When on, the app saves the model-specific voice representation on this phone so it can load faster next time. When off, it rebuilds the representation when needed and does not keep the reusable tensor file.",
                         conditioningCacheEnabled,
                         "Save and reuse speaker embedding cache for this model",
+                        testTag = "conditioning-cache-toggle",
                     ) { enabled ->
                         busyKey = "conditioning-cache-$b"
                         message = "Updating the model's speaker-embedding cache setting."
@@ -659,6 +661,7 @@ private fun VoiceSettingsToggle(
     explanation: String,
     checked: Boolean,
     accessibleName: String,
+    testTag: String? = null,
     onCheckedChange: (Boolean) -> Unit,
 ) {
     AccessibleSwitchRow(
@@ -667,6 +670,7 @@ private fun VoiceSettingsToggle(
         checked = checked,
         accessibleDescription = "$accessibleName. $explanation",
         onCheckedChange = onCheckedChange,
+        testTag = testTag,
     )
 }
 
