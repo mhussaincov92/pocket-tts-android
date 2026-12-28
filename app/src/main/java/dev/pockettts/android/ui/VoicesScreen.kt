@@ -317,6 +317,7 @@ fun VoicesScreen(app: PocketApp, openModels: () -> Unit) {
                         modifier = Modifier.fillMaxWidth().testTag("conditioning-max-seconds"),
                     )
                     Button(
+                        modifier = Modifier.testTag("apply-conditioning-limit"),
                         onClick = {
                             val seconds = pendingConditioningSeconds ?: return@Button
                             busyKey = "conditioning-limit-$b"

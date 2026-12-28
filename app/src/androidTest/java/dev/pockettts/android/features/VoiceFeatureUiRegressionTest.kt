@@ -203,8 +203,7 @@ class VoiceFeatureUiRegressionTest {
     fun systemSpeechAdvancedControlsAreScreenReaderReachableAndPersist() {
         compose.setContent { MaterialTheme { SettingsScreen(app) } }
 
-        compose.onNode(hasContentDescription("Use a custom end-of-speech threshold for system speech", substring = true).and(isToggleable())).assertExists()
-        compose.onNodeWithTag("system-eos-threshold-toggle").performClick()
+        compose.onNode(hasContentDescription("Use a custom end-of-speech threshold for system speech", substring = true).and(isToggleable())).performClick()
         waitForTag("system-eos-threshold")
         compose.onNodeWithTag("system-eos-threshold").performTextReplacement("-5.5")
         compose.waitForIdle()
@@ -219,8 +218,7 @@ class VoiceFeatureUiRegressionTest {
         compose.setContent { MaterialTheme { SpeakScreen(app, openModels = {}) } }
         compose.onNodeWithText("Generation settings").performClick()
 
-        compose.onNode(hasContentDescription("Limit random generation noise in Speak", substring = true).and(isToggleable())).assertExists()
-        compose.onNodeWithTag("speak-noise-clamp-toggle").performClick()
+        compose.onNode(hasContentDescription("Limit random generation noise in Speak", substring = true).and(isToggleable())).performClick()
         waitForTag("speak-noise-clamp")
         compose.onNodeWithTag("speak-noise-clamp").performTextReplacement("0.5")
         compose.onNodeWithTag("speak-min-frames-eos").performTextReplacement("8")
@@ -237,8 +235,7 @@ class VoiceFeatureUiRegressionTest {
         compose.setContent { MaterialTheme { VoicesScreen(app, openModels = {}) } }
         compose.onNodeWithText("Voice preparation and conditioning settings").performClick()
 
-        compose.onNode(hasContentDescription("Reduce quiet background noise in the voice reference", substring = true).and(isToggleable())).assertExists()
-        compose.onNodeWithTag("reference-noise-reduction-toggle").performClick()
+        compose.onNode(hasContentDescription("Reduce quiet background noise in the voice reference", substring = true).and(isToggleable())).performClick()
         compose.waitUntil(timeoutMillis = 15_000) {
             app.prefs.referenceProcessingOptions().noiseReductionEnabled
         }
@@ -258,8 +255,8 @@ class VoiceFeatureUiRegressionTest {
         compose.waitForIdle()
 
         assertEquals(16.0, app.prefs.conditioningMaxSeconds(spec.id), 0.001)
-        compose.onNodeWithText("Apply conditioning limit").assertIsEnabled()
-        compose.onNodeWithText("Apply conditioning limit").performClick()
+        compose.onNodeWithTag("apply-conditioning-limit").assertIsEnabled()
+        compose.onNodeWithTag("apply-conditioning-limit").performClick()
         compose.waitUntil(timeoutMillis = 15_000) {
             app.prefs.conditioningMaxSeconds(spec.id) == 12.0
         }
@@ -274,8 +271,7 @@ class VoiceFeatureUiRegressionTest {
         compose.setContent { MaterialTheme { VoicesScreen(app, openModels = {}) } }
         compose.onNodeWithText("Voice preparation and conditioning settings").performClick()
 
-        compose.onNode(hasContentDescription("Save and reuse speaker embedding cache for this model", substring = true).and(isToggleable())).assertExists()
-        compose.onNodeWithTag("conditioning-cache-toggle").performClick()
+        compose.onNode(hasContentDescription("Save and reuse speaker embedding cache for this model", substring = true).and(isToggleable())).performClick()
         compose.waitUntil(timeoutMillis = 15_000) {
             !app.prefs.conditioningCacheEnabled(spec.id)
         }
