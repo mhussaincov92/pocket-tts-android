@@ -17,6 +17,29 @@ import java.util.Locale
 import kotlin.concurrent.thread
 
 /**
+ * Makes the Android callback terminal exactly once. The framework requires done() after either
+ * successful synthesis or an error, including failures detected before audio has started.
+ */
+internal class SynthesisCallbackCompletion(private val callback: SynthesisCallback) {
+    private var finished = false
+
+    fun finish() {
+        if (finished) return
+        finished = true
+        callback.done()
+    }
+
+    fun fail(errorCode: Int) {
+        if (finished) return
+        try {
+            callback.error(errorCode)
+        } finally {
+            finish()
+        }
+    }
+}
+
+/**
  * The Android text-to-speech engine. Screen readers (TalkBack, Jieshuo, Commentary...), e-book
  * readers and any app using [TextToSpeech] reach Pocket TTS through this service.
  */
@@ -132,49 +155,79 @@ class PocketTtsService : TextToSpeechService() {
     }
 
     override fun onSynthesizeText(request: SynthesisRequest, callback: SynthesisCallback) {
+        val completion = SynthesisCallbackCompletion(callback)
         val text = (request.charSequenceText ?: request.text ?: "").toString()
         val requested = parseVoiceName(request.voiceName)?.takeIf { app.models.isInstalled(it.first) }
         val bundle = requested?.first ?: bundleFor(request.language) ?: bundleFor(language[0])
             ?: app.models.installed().firstOrNull()?.id
         if (bundle == null) {
-            callback.error(TextToSpeech.ERROR_NOT_INSTALLED_YET)
+            completion.fail(TextToSpeech.ERROR_NOT_INSTALLED_YET)
             return
         }
         val voice = app.engines.resolveVoice(bundle, requested?.second)
         if (voice == null) {
-            callback.error(TextToSpeech.ERROR_NOT_INSTALLED_YET)
+            completion.fail(TextToSpeech.ERROR_NOT_INSTALLED_YET)
             return
         }
         val token = app.engines.newJob()
         job = token
-        if (callback.start(24000, AudioFormat.ENCODING_PCM_16BIT, 1) != TextToSpeech.SUCCESS) return
-        if (text.isBlank()) { callback.done(); return }
-
-        val prefs = app.prefs
-        val processor = SpeechRateProcessor(24000).apply {
-            speed = (request.speechRate / 100f) * prefs.systemRateScale
-            pitch = request.pitch / 100f
-        }
-        val params = systemSynthesisParams(prefs, text, processor.speed)
-        val maxBuf = callback.maxBufferSize
-        fun send(pcm: FloatArray) {
-            if (pcm.isEmpty() || token.isCancelled) return
-            val bytes = Wav.toPcm16(pcm)
-            var off = 0
-            while (off < bytes.size) {
-                val n = minOf(maxBuf, bytes.size - off)
-                if (callback.audioAvailable(bytes, off, n) != TextToSpeech.SUCCESS) { token.cancel(); return }
-                off += n
-            }
-        }
         try {
-            val stats = app.engines.synthesize(bundle, voice, text, params, token) { send(processor.process(it)) }
+            val startResult = callback.start(24000, AudioFormat.ENCODING_PCM_16BIT, 1)
+            if (startResult != TextToSpeech.SUCCESS) {
+                token.cancel()
+                if (startResult == TextToSpeech.ERROR) {
+                    completion.fail(TextToSpeech.ERROR_SYNTHESIS)
+                } else {
+                    // STOPPED means the client no longer needs this utterance, not that synthesis failed.
+                    completion.finish()
+                }
+                return
+            }
+            if (text.isBlank()) {
+                completion.finish()
+                return
+            }
+
+            val prefs = app.prefs
+            val processor = SpeechRateProcessor(24000).apply {
+                speed = (request.speechRate / 100f) * prefs.systemRateScale
+                pitch = request.pitch / 100f
+            }
+            val params = systemSynthesisParams(prefs, text, processor.speed)
+            val maxBuf = callback.maxBufferSize
+            require(maxBuf > 0) { "Android supplied an invalid TTS audio buffer size." }
+
+            fun send(pcm: FloatArray) {
+                if (pcm.isEmpty() || token.isCancelled) return
+                val bytes = Wav.toPcm16(pcm)
+                var off = 0
+                while (off < bytes.size && !token.isCancelled) {
+                    val n = minOf(maxBuf, bytes.size - off)
+                    if (callback.audioAvailable(bytes, off, n) != TextToSpeech.SUCCESS) {
+                        token.cancel()
+                        return
+                    }
+                    off += n
+                }
+            }
+
+            val stats = app.engines.synthesize(bundle, voice, text, params, token) {
+                send(processor.process(it))
+            }
             send(processor.flush())
-            if (Log.isLoggable(TAG, Log.DEBUG)) Log.d(TAG, "'${text.take(40)}' $stats")
-            if (!token.isCancelled) callback.done()
+            // Utterance text can contain private screen content; never include it in logs.
+            if (Log.isLoggable(TAG, Log.DEBUG)) Log.d(TAG, "Synthesis completed: $stats")
+            // The framework needs a terminal callback even when onStop() cancelled this request.
+            completion.finish()
         } catch (t: Throwable) {
             Log.e(TAG, "synthesis failed", t)
-            if (!token.isCancelled) callback.error(TextToSpeech.ERROR_SYNTHESIS)
+            if (!token.isCancelled) {
+                completion.fail(TextToSpeech.ERROR_SYNTHESIS)
+            } else {
+                completion.finish()
+            }
+        } finally {
+            if (job === token) job = null
         }
     }
 

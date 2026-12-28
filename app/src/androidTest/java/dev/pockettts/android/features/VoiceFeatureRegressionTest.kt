@@ -1,6 +1,8 @@
 package dev.pockettts.android.features
 
 import android.content.Context
+import android.speech.tts.SynthesisCallback
+import android.speech.tts.TextToSpeech
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import dev.pockettts.android.data.Catalog
@@ -16,6 +18,7 @@ import dev.pockettts.android.data.VoiceStore
 import dev.pockettts.android.data.VoiceEncodingMemoryPolicy
 import dev.pockettts.android.audio.StreamingWavWriter
 import dev.pockettts.android.engine.EngineManager
+import dev.pockettts.android.tts.SynthesisCallbackCompletion
 import dev.pockettts.android.tts.systemSynthesisParams
 import dev.pockettts.android.ui.SpeakUi
 import dev.pockettts.android.ui.SpeakViewModel
@@ -333,6 +336,31 @@ class VoiceFeatureRegressionTest {
     @Test(expected = IllegalArgumentException::class)
     fun systemLsdPreferenceRejectsNegativeValues() {
         prefs.systemLsdSteps = -1
+    }
+
+    @Test
+    fun systemTtsErrorAlwaysFinishesTheAndroidSynthesisCallback() {
+        val callback = RecordingTtsCallback()
+        val completion = SynthesisCallbackCompletion(callback)
+
+        completion.fail(TextToSpeech.ERROR_NOT_INSTALLED_YET)
+        completion.finish()
+
+        assertEquals(
+            listOf("error:${TextToSpeech.ERROR_NOT_INSTALLED_YET}", "done"),
+            callback.events,
+        )
+    }
+
+    @Test
+    fun systemTtsCompletionIsReportedOnlyOnce() {
+        val callback = RecordingTtsCallback()
+        val completion = SynthesisCallbackCompletion(callback)
+
+        completion.finish()
+        completion.finish()
+
+        assertEquals(listOf("done"), callback.events)
     }
 
     @Test
@@ -919,3 +947,35 @@ class VoiceFeatureRegressionTest {
         )
     }
 }
+
+private class RecordingTtsCallback : SynthesisCallback {
+    val events = mutableListOf<String>()
+
+    override fun start(sampleRateInHz: Int, audioFormat: Int, channelCount: Int): Int {
+        events += "start"
+        return TextToSpeech.SUCCESS
+    }
+
+    override fun audioAvailable(buffer: ByteArray, offset: Int, length: Int): Int {
+        events += "audio:$length"
+        return TextToSpeech.SUCCESS
+    }
+
+    override fun done(): Int {
+        events += "done"
+        return TextToSpeech.SUCCESS
+    }
+
+    override fun error() {
+        events += "error"
+    }
+
+    override fun error(errorCode: Int) {
+        events += "error:$errorCode"
+    }
+
+    override fun getMaxBufferSize(): Int = 4096
+    override fun hasStarted(): Boolean = "start" in events
+    override fun hasFinished(): Boolean = "done" in events
+}
+
