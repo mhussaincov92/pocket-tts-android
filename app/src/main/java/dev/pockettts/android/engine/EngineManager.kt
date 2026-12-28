@@ -56,6 +56,8 @@ class EngineManager(
         Thread(runnable, "pocket-tts-memory-maintenance").apply { isDaemon = true }
     }
     private val activeVoiceUses = HashMap<String, Int>()
+    /** Active voice ids per model: the same saved voice can be cached in several languages. */
+    private val activeBundleVoiceUses = HashMap<String, MutableMap<String, Int>>()
     private val activeBundleUses = HashMap<String, Int>()
     /** Per-thread nesting lets a protected voice-studio task call normal synthesis without deadlocking. */
     private val bundleUseDepth = ThreadLocal.withInitial { HashMap<String, Int>() }
@@ -131,6 +133,8 @@ class EngineManager(
             }
         }
         activeVoiceUses[voiceId] = (activeVoiceUses[voiceId] ?: 0) + 1
+        val bundleVoices = activeBundleVoiceUses.getOrPut(bundle) { HashMap() }
+        bundleVoices[voiceId] = (bundleVoices[voiceId] ?: 0) + 1
         activeBundleUses[bundle] = (activeBundleUses[bundle] ?: 0) + 1
         enterBundleUse(bundle)
         if (token != null) {
@@ -201,6 +205,12 @@ class EngineManager(
             }
             val remaining = (activeVoiceUses[voiceId] ?: 1) - 1
             if (remaining <= 0) activeVoiceUses.remove(voiceId) else activeVoiceUses[voiceId] = remaining
+            activeBundleVoiceUses[bundle]?.let { bundleVoices ->
+                val voiceRemaining = (bundleVoices[voiceId] ?: 1) - 1
+                if (voiceRemaining <= 0) bundleVoices.remove(voiceId)
+                else bundleVoices[voiceId] = voiceRemaining
+                if (bundleVoices.isEmpty()) activeBundleVoiceUses.remove(bundle)
+            }
             val bundleRemaining = (activeBundleUses[bundle] ?: 1) - 1
             if (bundleRemaining <= 0) activeBundleUses.remove(bundle) else activeBundleUses[bundle] = bundleRemaining
             leaveBundleUse(bundle)
@@ -581,7 +591,7 @@ class EngineManager(
      */
     private fun evictIdleVoices(bundle: String) {
         val toClose = maintenanceLock.withLock {
-            val activeVoiceIds = activeVoiceUses.filterValues { it > 0 }.keys
+            val activeVoiceIds = activeBundleVoiceUses[bundle]?.filterValues { it > 0 }?.keys.orEmpty()
             synchronized(lock) {
                 val model = loaded[bundle] ?: return@withLock emptyList()
                 val removed = ArrayList<PocketTtsEngine.ConditionedVoice>()
