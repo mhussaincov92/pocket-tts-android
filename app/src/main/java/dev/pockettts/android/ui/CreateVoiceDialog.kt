@@ -190,7 +190,7 @@ fun CreateVoiceDialog(app: PocketApp, bundle: String, mode: CreateMode, onDismis
                                         headlineContent = { Text(v.label) },
                                         supportingContent = { Text(v.origin!!) },
                                         trailingContent = {
-                                            TextButton(onClick = { run("Downloading ${v.label}…") { lab.cloneFromLibrary(bundle, v.key) } }, enabled = working == null) { Text("Clone") }
+                                            TextButton(onClick = { run("Downloading ${v.label}…") { t -> lab.cloneFromLibrary(bundle, v.key, t) } }, enabled = working == null) { Text("Clone") }
                                         },
                                     )
                                 }
