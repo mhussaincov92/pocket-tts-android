@@ -54,6 +54,14 @@ android {
     }
 
     buildTypes {
+        debug {
+            // Keep installable development builds separate from the signed release app.
+            // This lets testers keep both TTS engines and their voice libraries installed.
+            applicationIdSuffix = ".demo"
+            versionNameSuffix = "-demo"
+            resValue("string", "app_name", "Pocket TTS Demo")
+            resValue("string", "engine_name", "Pocket TTS Demo (on-device)")
+        }
         release {
             isMinifyEnabled = true
             isShrinkResources = true
