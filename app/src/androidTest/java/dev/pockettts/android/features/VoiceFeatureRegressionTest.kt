@@ -13,6 +13,7 @@ import dev.pockettts.android.data.ReferenceAudioProcessor
 import dev.pockettts.android.data.VoiceConditioningInfo
 import dev.pockettts.android.data.VoiceOrigin
 import dev.pockettts.android.data.VoiceStore
+import dev.pockettts.android.audio.StreamingWavWriter
 import dev.pockettts.android.engine.EngineManager
 import dev.pockettts.android.tts.systemSynthesisParams
 import dev.pockettts.android.ui.SpeakUi
@@ -631,6 +632,38 @@ class VoiceFeatureRegressionTest {
         assertEquals(ReferenceAudioProfile.CUSTOM, custom.profile)
         assertFalse(custom.trimSilence)
         assertEquals(0.2f, custom.noiseReductionStrength, 0f)
+    }
+
+    @Test
+    fun twentySecondReferenceCanBePreparedAndConditioningLimitUsesActualModelFrameRate() {
+        val source = Audio(FloatArray(24_000 * 22) { 0.1f }, 24_000)
+        val options = ReferenceAudioOptions(
+            maxReferenceSeconds = 20.0,
+            trimSilence = false,
+            normalise = false,
+        )
+        val prepared = ReferenceAudioProcessor.process(source, options)
+        assertEquals(20.0, prepared.retainedDurationSeconds, 0.001)
+        prefs.setConditioningMaxSeconds("en-twenty", 20.0)
+        assertEquals(250, prefs.conditioningMaxFrames("en-twenty", 12.5))
+        assertEquals(20.0, prefs.conditioningMaxSeconds("en-twenty"), 0.001)
+    }
+
+    @Test
+    fun streamingWavWriterBuildsTwentySecondsWithoutCollectingPacketsInOneAudioArray() {
+        val file = File(context.cacheDir, "voice-feature-streaming-${System.nanoTime()}.wav")
+        try {
+            val oneSecond = FloatArray(24_000) { 0.1f }
+            StreamingWavWriter(file, 24_000).use { writer ->
+                repeat(20) { writer.write(oneSecond) }
+                writer.finish()
+            }
+            val decoded = Wav.read(file)
+            assertEquals(20.0, decoded.durationSec, 0.001)
+            assertEquals(0.1, decoded.samples.first().toDouble(), 0.001)
+        } finally {
+            file.delete()
+        }
     }
 
     @Test
