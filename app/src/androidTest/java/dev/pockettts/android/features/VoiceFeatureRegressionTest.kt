@@ -21,6 +21,7 @@ import dev.pockettts.android.engine.EngineManager
 import dev.pockettts.android.tts.SynthesisCallbackCompletion
 import dev.pockettts.android.tts.SynthesisOutputException
 import dev.pockettts.android.tts.SynthesisStopGate
+import dev.pockettts.android.tts.synthesisErrorCode
 import dev.pockettts.android.tts.deliverSynthesisBytes
 import dev.pockettts.android.tts.systemSynthesisParams
 import dev.pockettts.android.ui.SpeakUi
@@ -46,6 +47,8 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 import java.util.Collections
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.zip.ZipEntry
@@ -416,8 +419,27 @@ class VoiceFeatureRegressionTest {
         }.exceptionOrNull()
 
         assertTrue(failure is SynthesisOutputException)
-        assertFalse(token.isCancelled)
+        assertTrue("An output failure must stop the model producer", token.isCancelled)
         assertEquals(listOf("audio:4"), callback.events)
+        assertEquals(TextToSpeech.ERROR_OUTPUT, synthesisErrorCode(failure!!, token.isCancelled))
+    }
+
+    @Test
+    fun systemTtsInvalidOutputBufferLimitCancelsGeneration() {
+        val callback = RecordingTtsCallback()
+        val token = PocketTtsEngine.CancelToken()
+        val failure = runCatching {
+            deliverSynthesisBytes(callback, token, byteArrayOf(1), maxBufferSize = 0)
+        }.exceptionOrNull()
+
+        assertTrue(failure is SynthesisOutputException)
+        assertTrue(token.isCancelled)
+        assertEquals(TextToSpeech.ERROR_OUTPUT, synthesisErrorCode(failure!!, token.isCancelled))
+    }
+
+    @Test
+    fun ordinaryCancellationDoesNotBecomeAnOutputError() {
+        assertNull(synthesisErrorCode(IllegalStateException("Cancelled"), tokenCancelled = true))
     }
 
     @Test
@@ -444,6 +466,57 @@ class VoiceFeatureRegressionTest {
             manager.cancelCurrent()
             assertTrue(jobs.all { it.isCancelled })
         } finally {
+            executor.shutdownNow()
+            executor.awaitTermination(5, TimeUnit.SECONDS)
+        }
+    }
+
+    @Test
+    fun systemTtsStopBetweenLookupAndTokenCreationPreventsStartingAJob() {
+        val gate = SynthesisStopGate()
+        val requestGeneration = gate.snapshot()
+        val created = AtomicInteger()
+
+        gate.stop { }
+        val token = gate.startIfCurrent(requestGeneration) {
+            created.incrementAndGet()
+            PocketTtsEngine.CancelToken()
+        }
+
+        assertNull(token)
+        assertEquals(0, created.get())
+    }
+
+    @Test
+    fun systemTtsStopCannotMissATokenBeingPublished() {
+        val gate = SynthesisStopGate()
+        val requestGeneration = gate.snapshot()
+        val active = AtomicReference<PocketTtsEngine.CancelToken?>()
+        val entered = CountDownLatch(1)
+        val finishCreate = CountDownLatch(1)
+        val executor = Executors.newFixedThreadPool(2)
+        try {
+            val starting = executor.submit<PocketTtsEngine.CancelToken?> {
+                gate.startIfCurrent(requestGeneration) {
+                    PocketTtsEngine.CancelToken().also {
+                        active.set(it)
+                        entered.countDown()
+                        check(finishCreate.await(5, TimeUnit.SECONDS))
+                    }
+                }
+            }
+            assertTrue(entered.await(5, TimeUnit.SECONDS))
+            val stopping = executor.submit {
+                gate.stop { active.get()?.cancel() }
+            }
+            finishCreate.countDown()
+            val token = starting.get(5, TimeUnit.SECONDS)
+            stopping.get(5, TimeUnit.SECONDS)
+
+            assertNotNull(token)
+            assertTrue(token!!.isCancelled)
+        } finally {
+            finishCreate.countDown()
             executor.shutdownNow()
             executor.awaitTermination(5, TimeUnit.SECONDS)
         }

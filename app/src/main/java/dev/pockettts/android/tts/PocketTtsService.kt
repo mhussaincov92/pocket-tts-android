@@ -14,7 +14,6 @@ import dev.pockettts.core.PocketTtsEngine
 import dev.pockettts.core.SpeechRateProcessor
 import dev.pockettts.core.Wav
 import java.util.Locale
-import java.util.concurrent.atomic.AtomicLong
 import kotlin.concurrent.thread
 
 /**
@@ -46,23 +45,45 @@ internal class SynthesisCallbackCompletion(private val callback: SynthesisCallba
  * immediately after its token becomes visible.
  */
 internal class SynthesisStopGate {
-    private val generation = AtomicLong()
+    private var generation = 0L
 
-    fun snapshot(): Long = generation.get()
+    @Synchronized
+    fun snapshot(): Long = generation
 
-    fun stop(currentJob: PocketTtsEngine.CancelToken?) {
-        generation.incrementAndGet()
-        currentJob?.cancel()
+    /**
+     * Checks the request generation and publishes its token under the same lock used by stop().
+     * This closes both sides of the race: stop cannot miss a not-yet-published token, and a
+     * request that started before stop cannot publish a fresh token afterwards.
+     */
+    @Synchronized
+    fun startIfCurrent(
+        snapshot: Long,
+        createToken: () -> PocketTtsEngine.CancelToken,
+    ): PocketTtsEngine.CancelToken? {
+        if (generation != snapshot) return null
+        return createToken()
     }
 
-    fun cancelIfStoppedSince(snapshot: Long, token: PocketTtsEngine.CancelToken) {
-        if (generation.get() != snapshot) token.cancel()
+    @Synchronized
+    fun stop(cancelCurrent: () -> Unit) {
+        generation += 1
+        cancelCurrent()
     }
 }
 
 /** Thrown when Android rejects an audio packet for an output reason rather than stopping it. */
-internal class SynthesisOutputException :
-    IllegalStateException("Android rejected a synthesized audio buffer.")
+internal class SynthesisOutputException(
+    message: String = "Android rejected a synthesized audio buffer.",
+) : IllegalStateException(message)
+
+internal fun synthesisErrorCode(error: Throwable, tokenCancelled: Boolean): Int? =
+    when {
+        // Output failures cancel generation to release the model producer, but must still reach
+        // Android as ERROR_OUTPUT rather than being mistaken for an ordinary user stop.
+        error is SynthesisOutputException -> TextToSpeech.ERROR_OUTPUT
+        tokenCancelled -> null
+        else -> TextToSpeech.ERROR_SYNTHESIS
+    }
 
 /** Delivers PCM bytes in framework-sized packets, preserving the distinction between stop and error. */
 internal fun deliverSynthesisBytes(
@@ -71,7 +92,10 @@ internal fun deliverSynthesisBytes(
     bytes: ByteArray,
     maxBufferSize: Int,
 ) {
-    require(maxBufferSize > 0) { "Android supplied an invalid TTS audio buffer size." }
+    if (maxBufferSize <= 0) {
+        token.cancel()
+        throw SynthesisOutputException("Android supplied an invalid TTS audio buffer size.")
+    }
     var offset = 0
     while (offset < bytes.size && !token.isCancelled) {
         val length = minOf(maxBufferSize, bytes.size - offset)
@@ -81,7 +105,12 @@ internal fun deliverSynthesisBytes(
                 token.cancel()
                 return
             }
-            else -> throw SynthesisOutputException()
+            else -> {
+                // The core engine waits for its producer thread to finish before returning from
+                // synthesis. Cancel first, otherwise a broken audio sink can leave generation running.
+                token.cancel()
+                throw SynthesisOutputException("Android rejected a synthesized audio buffer.")
+            }
         }
     }
 }
@@ -92,7 +121,6 @@ internal fun deliverSynthesisBytes(
  */
 class PocketTtsService : TextToSpeechService() {
     private val app get() = application as PocketApp
-    @Volatile private var job: PocketTtsEngine.CancelToken? = null
     private val stopGate = SynthesisStopGate()
     @Volatile private var language = arrayOf("eng", "USA", "")
 
@@ -199,7 +227,9 @@ class PocketTtsService : TextToSpeechService() {
     // ------------------------------------------------------------------ synthesis
 
     override fun onStop() {
-        stopGate.stop(job)
+        // Cancel the EngineManager's actual latest token while holding the same gate used when a
+        // request publishes a token. This also avoids a stale service-local token in overlapping calls.
+        stopGate.stop { app.engines.cancelCurrent() }
     }
 
     override fun onSynthesizeText(request: SynthesisRequest, callback: SynthesisCallback) {
@@ -219,9 +249,12 @@ class PocketTtsService : TextToSpeechService() {
             completion.fail(TextToSpeech.ERROR_NOT_INSTALLED_YET)
             return
         }
-        val token = app.engines.newJob()
-        job = token
-        stopGate.cancelIfStoppedSince(stopGeneration, token)
+        val token = stopGate.startIfCurrent(stopGeneration) { app.engines.newJob() }
+        if (token == null) {
+            // Android stopped this request while we were resolving its model or voice.
+            completion.finish()
+            return
+        }
         try {
             val startResult = callback.start(24000, AudioFormat.ENCODING_PCM_16BIT, 1)
             if (startResult != TextToSpeech.SUCCESS) {
@@ -246,7 +279,10 @@ class PocketTtsService : TextToSpeechService() {
             }
             val params = systemSynthesisParams(prefs, text, processor.speed)
             val maxBuf = callback.maxBufferSize
-            require(maxBuf > 0) { "Android supplied an invalid TTS audio buffer size." }
+            if (maxBuf <= 0) {
+                token.cancel()
+                throw SynthesisOutputException("Android supplied an invalid TTS audio buffer size.")
+            }
 
             fun send(pcm: FloatArray) {
                 if (pcm.isEmpty() || token.isCancelled) return
@@ -262,19 +298,13 @@ class PocketTtsService : TextToSpeechService() {
             // The framework needs a terminal callback even when onStop() cancelled this request.
             completion.finish()
         } catch (t: Throwable) {
-            Log.e(TAG, "synthesis failed", t)
-            if (!token.isCancelled) {
-                val errorCode = if (t is SynthesisOutputException) {
-                    TextToSpeech.ERROR_OUTPUT
-                } else {
-                    TextToSpeech.ERROR_SYNTHESIS
-                }
-                completion.fail(errorCode)
+            val errorCode = synthesisErrorCode(t, token.isCancelled)
+            if (errorCode == TextToSpeech.ERROR_OUTPUT) {
+                Log.e(TAG, "audio output failed", t)
             } else {
-                completion.finish()
+                Log.e(TAG, "synthesis failed", t)
             }
-        } finally {
-            if (job === token) job = null
+            if (errorCode != null) completion.fail(errorCode) else completion.finish()
         }
     }
 
