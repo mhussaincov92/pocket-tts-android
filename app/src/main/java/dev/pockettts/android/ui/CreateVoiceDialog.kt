@@ -131,10 +131,44 @@ fun CreateVoiceDialog(app: PocketApp, bundle: String, mode: CreateMode, onDismis
                             val conditioningSeconds = app.voiceSettings.conditioningMaxSeconds(bundle)
                             val frameRate = app.models.config(bundle)?.frameRate ?: 12.5
                             val conditioningFrames = app.voiceSettings.conditioningMaxFrames(bundle, frameRate)
-                            Text(
-                                "Important for longer clips: this model currently sends up to ${"%.1f".format(conditioningSeconds)} seconds ($conditioningFrames frames) into the voice encoder. A 20-second recording can still be kept as the original, but only the conditioning limit is used to build the voice. Increase the conditioning limit in Voice preparation and conditioning settings before cloning when you want to use more than 15 seconds.",
-                                style = MaterialTheme.typography.bodySmall,
-                            )
+                            if (conditioningSeconds + 0.0001 < cloneSeconds.toDouble()) {
+                                Text(
+                                    "This model currently sends up to ${"%.1f".format(conditioningSeconds)} seconds ($conditioningFrames frames) into the voice encoder, but you have selected ${cloneSeconds.roundToInt()} seconds. The rest would be kept as your original recording but would not be used to build the speaker voice. Longer conditioning can take longer and use more memory.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                )
+                                Button(
+                                    onClick = {
+                                        val targetSeconds = cloneSeconds.toDouble()
+                                        working = "Updating this model's voice-conditioning limit…"
+                                        error = null
+                                        scope.launch {
+                                            try {
+                                                withContext(Dispatchers.IO) {
+                                                    app.engines.withBundleMaintenance(bundle) {
+                                                        app.voiceSettings.setConditioningMaxSeconds(bundle, targetSeconds)
+                                                        app.conditioning.clearModelCache(bundle)
+                                                        app.engines.release(bundle)
+                                                    }
+                                                }
+                                            } catch (e: Throwable) {
+                                                error = "Could not update the conditioning limit: ${e.message}"
+                                            } finally {
+                                                working = null
+                                            }
+                                        }
+                                    },
+                                    enabled = working == null,
+                                ) { Text("Use all ${cloneSeconds.roundToInt()} seconds for cloning") }
+                                Text(
+                                    "Updating this limit stops any speech using this model and rebuilds its cached voice data next time. Your saved original recordings are not changed.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                )
+                            } else {
+                                Text(
+                                    "This model's current encoder limit covers the selected ${cloneSeconds.roundToInt()} seconds. Up to ${"%.1f".format(conditioningSeconds)} seconds ($conditioningFrames frames) can be used to build the speaker voice.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                )
+                            }
                         }
                     }
                     if (needsConsent) {
