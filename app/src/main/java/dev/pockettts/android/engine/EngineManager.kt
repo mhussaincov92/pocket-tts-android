@@ -425,6 +425,7 @@ class EngineManager(
     ): SynthesisStats {
         beginVoiceUse(voiceId, bundle, token)
         try {
+            if (token.isCancelled) return SynthesisStats(0, 0, 0.0, -1, 0, true)
             val v = voice(bundle, voiceId)
             if (token.isCancelled) return SynthesisStats(0, 0, 0.0, -1, 0, true)
             return v.engine.synthesize(text, v, params, token, onAudio = onAudio)
