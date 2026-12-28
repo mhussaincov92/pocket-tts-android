@@ -147,14 +147,17 @@ class EngineManager(
             if (token != null) registerBundleToken(bundle, token)
         }
 
-    private fun endBundleUse(bundle: String, token: PocketTtsEngine.CancelToken? = null) =
-        maintenanceLock.withLock {
+    private fun endBundleUse(bundle: String, token: PocketTtsEngine.CancelToken? = null) {
+        val becameIdle = maintenanceLock.withLock {
             if (token != null) unregisterBundleToken(bundle, token)
             val remaining = (activeBundleUses[bundle] ?: 1) - 1
             if (remaining <= 0) activeBundleUses.remove(bundle) else activeBundleUses[bundle] = remaining
             leaveBundleUse(bundle)
             maintenanceChanged.signalAll()
+            remaining <= 0
         }
+        if (becameIdle) evictIdleModels()
+    }
 
     /**
      * Protects model work that is not a saved-voice utterance, such as encoding a new recording
@@ -178,20 +181,24 @@ class EngineManager(
         voiceId: String,
         bundle: String,
         token: PocketTtsEngine.CancelToken? = null,
-    ) = maintenanceLock.withLock {
-        if (token != null) {
-            activeVoiceTokens[voiceId]?.let { tokens ->
-                tokens.remove(token)
-                if (tokens.isEmpty()) activeVoiceTokens.remove(voiceId)
+    ) {
+        val becameIdle = maintenanceLock.withLock {
+            if (token != null) {
+                activeVoiceTokens[voiceId]?.let { tokens ->
+                    tokens.remove(token)
+                    if (tokens.isEmpty()) activeVoiceTokens.remove(voiceId)
+                }
+                unregisterBundleToken(bundle, token)
             }
-            unregisterBundleToken(bundle, token)
+            val remaining = (activeVoiceUses[voiceId] ?: 1) - 1
+            if (remaining <= 0) activeVoiceUses.remove(voiceId) else activeVoiceUses[voiceId] = remaining
+            val bundleRemaining = (activeBundleUses[bundle] ?: 1) - 1
+            if (bundleRemaining <= 0) activeBundleUses.remove(bundle) else activeBundleUses[bundle] = bundleRemaining
+            leaveBundleUse(bundle)
+            maintenanceChanged.signalAll()
+            bundleRemaining <= 0
         }
-        val remaining = (activeVoiceUses[voiceId] ?: 1) - 1
-        if (remaining <= 0) activeVoiceUses.remove(voiceId) else activeVoiceUses[voiceId] = remaining
-        val bundleRemaining = (activeBundleUses[bundle] ?: 1) - 1
-        if (bundleRemaining <= 0) activeBundleUses.remove(bundle) else activeBundleUses[bundle] = bundleRemaining
-        leaveBundleUse(bundle)
-        maintenanceChanged.signalAll()
+        if (becameIdle) evictIdleModels()
     }
 
     /**
@@ -295,18 +302,10 @@ class EngineManager(
             val e = PocketTtsEngine(models.dir(bundle), opts)
             Log.i(TAG, "Loaded $bundle in ${e.loadMs} ms")
             val l = Loaded(e)
-            val evicted = ArrayList<Loaded>()
-            synchronized(lock) {
-                loaded[bundle] = l
-                val it = loaded.entries.iterator()
-                while (loaded.size > MAX_ENGINES && it.hasNext()) {
-                    val eldest = it.next()
-                    if (eldest.key == bundle) continue
-                    evicted.add(eldest.value); it.remove()
-                    Log.i(TAG, "Unloading ${eldest.key}")
-                }
-            }
-            evicted.forEach { closeLoaded(it) } // waits for any synthesis in progress on it
+            // The caller holds an active bundle-use guard, so this engine is protected while
+            // loading. Existing active models may temporarily take us above the cache target.
+            // Idle models are evicted when a bundle-use guard next finishes.
+            synchronized(lock) { loaded[bundle] = l }
             return l
         }
     }
@@ -483,6 +482,34 @@ class EngineManager(
                 maintenanceLock.withLock {
                     bundlesUnderMaintenance.remove(bundle)
                     maintenanceChanged.signalAll()
+                }
+            }
+        }
+    }
+
+    /**
+     * Enforces the two-model cache target without evicting a model during synthesis, encoding,
+     * warm-up or draft preview. If every loaded model is busy, temporary overflow is safer than
+     * closing an active ONNX encoder/session.
+     */
+    private fun evictIdleModels() {
+        maintenanceOperationLock.withLock {
+            while (true) {
+                val candidate = maintenanceLock.withLock {
+                    val keys = synchronized(lock) { loaded.keys.toList() }
+                    if (keys.size <= MAX_ENGINES) null
+                    else keys.firstOrNull {
+                        (activeBundleUses[it] ?: 0) == 0 && it !in bundlesUnderMaintenance
+                    }?.also { bundlesUnderMaintenance.add(it) }
+                } ?: break
+                try {
+                    val victim = synchronized(lock) { loaded.remove(candidate) }
+                    victim?.let(::closeLoaded)
+                } finally {
+                    maintenanceLock.withLock {
+                        bundlesUnderMaintenance.remove(candidate)
+                        maintenanceChanged.signalAll()
+                    }
                 }
             }
         }
