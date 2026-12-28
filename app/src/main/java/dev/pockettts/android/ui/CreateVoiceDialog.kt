@@ -150,23 +150,26 @@ fun CreateVoiceDialog(app: PocketApp, bundle: String, mode: CreateMode, onDismis
                                 enabled = consent && working == null,
                                 maxSeconds = cloneSeconds.roundToInt(),
                             ) { audio ->
-                                run("Cloning voice…") {
+                                run("Cloning voice…") { t ->
                                     lab.clone(
                                         bundle, audio, VoiceOrigin.RECORDED,
                                         maxReferenceSeconds = cloneSeconds.roundToInt().toDouble(),
+                                        token = t,
                                     )
                                 }
                             }
                             CreateMode.IMPORT -> {
                                 val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
-                                    if (uri != null) run("Decoding and cloning…") {
+                                    if (uri != null) run("Decoding and cloning…") { t ->
                                         val maxSeconds = cloneSeconds.roundToInt().toDouble()
+                                        val audio = AudioDecoder.decode(ctx, uri, maxSeconds) { t.isCancelled }
                                         lab.clone(
                                             bundle,
-                                            AudioDecoder.decode(ctx, uri, maxSeconds),
+                                            audio,
                                             VoiceOrigin.IMPORTED,
                                             uri.lastPathSegment?.substringAfterLast('/') ?: "",
                                             maxReferenceSeconds = maxSeconds,
+                                            token = t,
                                         )
                                     }
                                 }
@@ -198,7 +201,7 @@ fun CreateVoiceDialog(app: PocketApp, bundle: String, mode: CreateMode, onDismis
                     working?.let {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }) {
                             CircularProgressIndicator(Modifier.size(24.dp)); Text(it)
-                            TextButton(onClick = { token?.cancel(); working = null }) { Text("Cancel") }
+                            TextButton(onClick = { token?.cancel(); working = "Cancelling…" }) { Text("Cancel") }
                         }
                     }
                     error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
