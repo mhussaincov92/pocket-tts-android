@@ -12,7 +12,11 @@ import android.media.MediaFormat
 import android.media.MediaRecorder
 import android.net.Uri
 import dev.pockettts.core.Audio
+import dev.pockettts.core.Wav
 import java.nio.ByteOrder
+import java.io.File
+import java.io.Closeable
+import java.io.RandomAccessFile
 import java.util.concurrent.CancellationException
 import kotlin.math.abs
 import kotlin.math.max
@@ -80,6 +84,65 @@ class PcmPlayer(private val sampleRate: Int = 24000) {
                 p.stop()
             }
         }
+    }
+}
+
+/**
+ * Writes generated audio to a WAV incrementally. The Speak screen can retain a shareable result
+ * without also keeping every decoded packet and a second concatenated FloatArray in RAM.
+ */
+class StreamingWavWriter(
+    private val file: File,
+    private val sampleRate: Int = 24000,
+) : Closeable {
+    private val output = RandomAccessFile(file.apply { parentFile?.mkdirs() }, "rw")
+    private var dataBytes = 0L
+    private var finished = false
+
+    init {
+        require(sampleRate > 0)
+        output.setLength(0)
+        output.seek(44) // Reserve the standard PCM WAV header; fill it in when the length is known.
+    }
+
+    fun write(samples: FloatArray) {
+        check(!finished) { "The audio file has already been finalised." }
+        if (samples.isEmpty()) return
+        val pcm = Wav.toPcm16(samples)
+        require(dataBytes + pcm.size <= Int.MAX_VALUE.toLong() - 36L) {
+            "This recording is too long for the WAV format used by Pocket TTS."
+        }
+        output.write(pcm)
+        dataBytes += pcm.size
+    }
+
+    fun finish(): File {
+        check(!finished) { "The audio file has already been finalised." }
+        val header = java.nio.ByteBuffer.allocate(44).order(ByteOrder.LITTLE_ENDIAN)
+        header.put("RIFF".toByteArray())
+        header.putInt(36 + dataBytes.toInt())
+        header.put("WAVE".toByteArray())
+        header.put("fmt ".toByteArray())
+        header.putInt(16)
+        header.putShort(1)
+        header.putShort(1)
+        header.putInt(sampleRate)
+        header.putInt(sampleRate * 2)
+        header.putShort(2)
+        header.putShort(16)
+        header.put("data".toByteArray())
+        header.putInt(dataBytes.toInt())
+        output.seek(0)
+        output.write(header.array())
+        output.close()
+        finished = true
+        return file
+    }
+
+    override fun close() {
+        if (finished) return
+        runCatching { output.close() }
+        file.delete()
     }
 }
 
