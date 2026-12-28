@@ -205,9 +205,17 @@ class PocketTtsEngine(val bundleDir: File, val options: EngineOptions = EngineOp
         // Older versions kept a patched copy next to the original; drop it.
         File(bundleDir, ".patched").deleteRecursively()
         bundleDir.listFiles()?.filter { Regex(""".*\.kv\d+\.(onnx|ok|tmp)""").matches(it.name) }?.forEach { it.delete() }
-        if (target in 128 until nativeKv && nativeKv in 128..16383) {
-            runCatching { OnnxShapePatcher.patchFile(file, nativeKv, target) }
-                .onFailure { System.err.println("KV cache patch skipped: $it") }
+        if (target in 128..16383 && nativeKv in 128..16383 && target != nativeKv) {
+            val patchedFromNative = runCatching { OnnxShapePatcher.patchFile(file, nativeKv, target) }
+                .onFailure { System.err.println("KV cache patch from export size skipped: $it") }
+                .getOrDefault(0)
+            // Older app builds patched the downloaded graph from its export size down to 512
+            // positions in place. If that graph is encountered after upgrade, grow it to this
+            // stable 20-second-capable target rather than silently leaving it at the old size.
+            if (patchedFromNative == 0 && nativeKv != 512 && target != 512) {
+                runCatching { OnnxShapePatcher.patchFile(file, 512, target) }
+                    .onFailure { System.err.println("KV cache patch from legacy 512 size skipped: $it") }
+            }
         }
         return file
     }
