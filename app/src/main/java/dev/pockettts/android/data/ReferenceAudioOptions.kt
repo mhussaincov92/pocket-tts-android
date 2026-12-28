@@ -24,7 +24,7 @@ data class ReferenceAudioOptions(
     val enhancementStrength: Float = 0.25f,
 ) {
     init {
-        require(maxReferenceSeconds.isFinite() && maxReferenceSeconds in 1.0..20.0)
+        require(maxReferenceSeconds.isFinite() && maxReferenceSeconds in 1.0..60.0)
         require(silenceThresholdDb.isFinite() && silenceThresholdDb in -80f..-10f)
         require(minimumSilenceMs in 0..2000)
         require(retainedPaddingMs in 0..1000)

@@ -44,8 +44,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
@@ -65,8 +67,7 @@ import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
 
 private const val RECORD_SCRIPT =
-    "Read this aloud in your normal voice: \"I'd like to try something new today. The weather is lovely, " +
-        "so maybe we could take a walk by the river, grab a coffee, and talk about our plans for the summer.\""
+    "Read this aloud in your normal speaking voice, at a comfortable pace. Keep going until the recording stops: \"On a quiet Saturday morning, I opened the window and listened to the birds outside. The air was fresh, the sky was bright, and the street was beginning to wake up. I made a cup of tea, checked the time, and wrote a short list of things to do. First, I needed to call my family and ask how everyone was doing. Then I planned to visit the local shop, buy some fruit, and take a walk beside the river. The path was dry, although a little wind moved the leaves along the pavement. A cyclist passed, someone laughed nearby, and a dog barked twice. It was an ordinary day, but there was no need to hurry. I could speak clearly, pause naturally, and enjoy the moment.\""
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -120,12 +121,16 @@ fun CreateVoiceDialog(app: PocketApp, bundle: String, mode: CreateMode, onDismis
                             Slider(
                                 value = cloneSeconds,
                                 onValueChange = { cloneSeconds = it.roundToInt().toFloat() },
-                                valueRange = 1f..20f,
-                                steps = 18,
+                                valueRange = 1f..60f,
+                                steps = 58,
                                 enabled = working == null,
+                                modifier = Modifier.semantics {
+                                    contentDescription = "Maximum reference duration in seconds"
+                                    stateDescription = "${cloneSeconds.roundToInt()} seconds"
+                                },
                             )
                             Text(
-                                "Choose between 1 and 20 seconds. Recording stops at this limit; imported audio is decoded only up to the same maximum.",
+                                "Choose between 1 and 60 seconds. Recording stops at this limit; imported audio is decoded only up to the same maximum. Longer is not automatically better: clean, steady speech matters most.",
                                 style = MaterialTheme.typography.bodySmall,
                             )
                             val conditioningSeconds = app.voiceSettings.conditioningMaxSeconds(bundle)
@@ -214,7 +219,7 @@ fun CreateVoiceDialog(app: PocketApp, bundle: String, mode: CreateMode, onDismis
                                         )
                                     }
                                 }
-                                Text("Choose a clean recording of one person. Only the selected first 1–20 seconds are used; noise and room echo are cloned too.")
+                                Text("Choose a clean recording of one person. Only the selected first 1–60 seconds are used; noise and room echo are cloned too.")
                                 Button(onClick = { picker.launch("audio/*") }, enabled = consent && working == null) { Text("Choose audio file") }
                             }
                             CreateMode.LIBRARY -> {
@@ -350,6 +355,13 @@ private fun ReviewPane(app: PocketApp, lab: VoiceLab, draft: VoiceDraft, consent
 
     SectionCard {
         Text("New voice ready", style = MaterialTheme.typography.titleMedium)
+        draft.processingNotice?.let { notice ->
+            Text(
+                notice,
+                style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+            )
+        }
         if (draft.origin == VoiceOrigin.BLEND) {
             Text(
                 "Blended speaker representation for model %s: %d frames at %.2f frames per second. The generated source clip is %.1f seconds and the prepared reference is %.1f seconds. Conditioning limit: %d frames. %s"

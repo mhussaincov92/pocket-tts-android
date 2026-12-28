@@ -300,18 +300,18 @@ class VoiceStore(private val context: Context) {
             require(extracted.keys == expectedEntries) { "The backup contents do not match its manifest." }
 
             val audio = Wav.read(reference)
-            require(audio.durationSec in 0.5..20.5) { "The reference recording has an unsupported length." }
+            require(audio.durationSec in 0.5..60.5) { "The reference recording has an unsupported length." }
             val originalRecording = if (hasOriginalRecording) {
                 val source = extracted["original.wav"] ?: error("The backup is missing its original recording.")
                 val sourceAudio = Wav.read(source)
-                require(sourceAudio.durationSec in 0.5..20.5) { "The original recording has an unsupported length." }
+                require(sourceAudio.durationSec in 0.5..60.5) { "The original recording has an unsupported length." }
                 source
             } else null
             val validatedEmbeddings = manifest.embeddingBundles.associateWith { bundle ->
                 require(Catalog.bundle(bundle)?.canClone == true) { "The backup contains an embedding for an unsupported model: $bundle" }
                 val embeddingFile = extracted.getValue("embeddings/$bundle.safetensors")
                 val embedding = VoicePrompt.Embedding.load(embeddingFile)
-                require(embedding.frames in 1..512 && embedding.dim in 1..4096) {
+                require(embedding.frames in 1..2048 && embedding.dim in 1..4096) {
                     "The saved embedding for $bundle is invalid."
                 }
                 embedding
@@ -394,21 +394,26 @@ class VoiceStore(private val context: Context) {
      * A content fingerprint for the encoder export, bundle configuration and conditioning limit.
      * Hashes large model files once per file version; subsequent voice use reuses that digest.
      */
-    fun conditioningEncoderFingerprint(bundle: String, engine: PocketTtsEngine): String {
-        require(engine.bundleDir.name == bundle) { "The encoder does not belong to the selected model." }
-        val config = File(engine.bundleDir, "bundle.json")
+    fun conditioningEncoderFingerprint(bundle: String, engine: PocketTtsEngine): String =
+        conditioningEncoderFingerprint(bundle, engine.bundleDir, engine.options.maxVoiceFrames)
+
+    /** Fingerprints the encoder without requiring the full speech-generation engine to be loaded. */
+    fun conditioningEncoderFingerprint(bundle: String, bundleDir: File, maxVoiceFrames: Int): String {
+        require(bundleDir.name == bundle) { "The encoder does not belong to the selected model." }
+        require(maxVoiceFrames > 0) { "The voice-conditioning limit must be positive." }
+        val config = File(bundleDir, "bundle.json")
         val encoder = listOf("mimi_encoder.onnx", "mimi_encoder_int8.onnx", "mimi_encoder_int4.onnx")
-            .map { File(engine.bundleDir, it) }.firstOrNull { it.isFile }
+            .map { File(bundleDir, it) }.firstOrNull { it.isFile }
             ?: error("The selected model does not contain a voice encoder.")
         val cacheKey = listOf(
             config.canonicalPath, config.length(), config.lastModified(),
             encoder.canonicalPath, encoder.length(), encoder.lastModified(),
-            engine.options.maxVoiceFrames,
+            maxVoiceFrames,
         ).joinToString("|")
         return synchronized(encoderFingerprintCache) {
             encoderFingerprintCache[cacheKey] ?: (
                 "${bundle}:" + sha256(config) + ":" + encoder.name + ":" +
-                    sha256(encoder) + ":maxFrames=" + engine.options.maxVoiceFrames
+                    sha256(encoder) + ":maxFrames=" + maxVoiceFrames
             ).also { encoderFingerprintCache[cacheKey] = it }
         }
     }
@@ -472,7 +477,7 @@ class VoiceStore(private val context: Context) {
         cacheEmbedding: Boolean = true,
     ): String {
         originalRecording?.let {
-            require(it.durationSec in 0.5..20.5) { "The original recording must be between 0.5 and 20.5 seconds." }
+            require(it.durationSec in 0.5..60.5) { "The original recording must be between 0.5 and 60.5 seconds." }
         }
         val id = UUID.randomUUID().toString().substring(0, 8)
         val dir = customDir(id).apply { mkdirs() }

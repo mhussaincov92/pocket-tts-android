@@ -13,6 +13,7 @@ import dev.pockettts.android.data.ReferenceAudioProcessor
 import dev.pockettts.android.data.VoiceConditioningInfo
 import dev.pockettts.android.data.VoiceOrigin
 import dev.pockettts.android.data.VoiceStore
+import dev.pockettts.android.data.VoiceEncodingMemoryPolicy
 import dev.pockettts.android.audio.StreamingWavWriter
 import dev.pockettts.android.engine.EngineManager
 import dev.pockettts.android.tts.systemSynthesisParams
@@ -75,6 +76,39 @@ class VoiceFeatureRegressionTest {
         context.cacheDir.listFiles().orEmpty()
             .filter { it.name.startsWith("voice-import-") || it.name.startsWith("voice-feature-") }
             .forEach { it.deleteRecursively() }
+    }
+
+    @Test
+    fun voiceCloneMemoryRetryPlanOffersShorterSamplesWithoutRepeatingLengths() {
+        assertEquals(listOf(60, 45, 30, 20, 15, 10, 5), VoiceEncodingMemoryPolicy.retryLengths(60))
+        assertEquals(listOf(30, 20, 15, 10, 5), VoiceEncodingMemoryPolicy.retryLengths(30))
+        assertTrue(VoiceEncodingMemoryPolicy.isMemoryAllocationFailure(OutOfMemoryError("test")))
+        assertTrue(VoiceEncodingMemoryPolicy.isMemoryAllocationFailure(IllegalStateException("std::bad_alloc")))
+        assertFalse(VoiceEncodingMemoryPolicy.isMemoryAllocationFailure(IllegalStateException("unsupported audio format")))
+    }
+
+    @Test
+    fun conditioningPreferencesAllowSixtySecondReferences() {
+        prefs.setConditioningMaxSeconds("fixture", 60.0)
+        assertEquals(60.0, prefs.conditioningMaxSeconds("fixture"), 0.001)
+        assertEquals(750, prefs.conditioningMaxFrames("fixture", 12.5))
+        assertEquals(60.0, ReferenceAudioOptions(maxReferenceSeconds = 60.0).maxReferenceSeconds, 0.001)
+    }
+
+    @Test
+    fun voiceBackupPreservesSixtySecondSourceAndReferenceRecordings() {
+        val audio = syntheticAudio(60.0)
+        val id = voices.createCustom(
+            name = "Long reference fixture",
+            origin = VoiceOrigin.RECORDED,
+            note = "Sixty-second source test",
+            reference = audio,
+            consent = true,
+            originalRecording = audio,
+        )
+        val importedId = voices.importCustom(ByteArrayInputStream(export(id)))
+        assertEquals(60.0, voices.referenceAudio(importedId).durationSec, 0.01)
+        assertEquals(60.0, voices.originalRecordingAudio(importedId)!!.durationSec, 0.01)
     }
 
     @Test

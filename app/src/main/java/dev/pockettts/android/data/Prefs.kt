@@ -154,10 +154,10 @@ class Prefs(context: Context) : VoiceSettingsRepository {
 
     /** Model-specific duration cap; frames are calculated from that bundle's frame rate. */
     override fun conditioningMaxSeconds(bundle: String): Double =
-        sp.getFloat("conditioning_seconds_$bundle", 16f).toDouble().coerceIn(1.0, 20.0)
+        sp.getFloat("conditioning_seconds_$bundle", 16f).toDouble().coerceIn(1.0, 60.0)
 
     override fun setConditioningMaxSeconds(bundle: String, seconds: Double) {
-        require(seconds.isFinite() && seconds in 1.0..20.0)
+        require(seconds.isFinite() && seconds in 1.0..60.0)
         sp.edit { putFloat("conditioning_seconds_$bundle", seconds.toFloat()) }
         bump()
     }

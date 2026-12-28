@@ -78,7 +78,7 @@ import java.io.File
 import kotlin.math.ceil
 
 enum class CreateMode(val title: String, val icon: ImageVector, val blurb: String) {
-    RECORD("Record", Icons.Default.Mic, "Clone from 1–20 s of your microphone"),
+    RECORD("Record", Icons.Default.Mic, "Clone from 1–60 seconds of your microphone"),
     IMPORT("Import file", Icons.Default.FileOpen, "Clone from an audio file"),
     LIBRARY("Kyutai library", Icons.Default.LibraryMusic, "Editable copy of a built-in voice"),
     REMIX("Remix", Icons.Default.Tune, "Shift pitch & character of a voice"),
@@ -215,7 +215,7 @@ fun VoicesScreen(app: PocketApp, openModels: () -> Unit) {
                     )
                     LabeledSlider(
                         "Maximum reference duration",
-                        processingOptions.maxReferenceSeconds.toFloat(), 1f..20f,
+                        processingOptions.maxReferenceSeconds.toFloat(), 1f..60f,
                         { "%.1f seconds".format(it) },
                         { value -> app.voiceSettings.setReferenceProcessingOptions(processingOptions.copy(profile = ReferenceAudioProfile.CUSTOM, maxReferenceSeconds = value.toDouble())) },
                         help = "The app keeps no more than this much reference audio before voice conditioning.",
@@ -304,7 +304,7 @@ fun VoicesScreen(app: PocketApp, openModels: () -> Unit) {
                         mutableStateOf(app.voiceSettings.conditioningMaxSeconds(b).toString())
                     }
                     val pendingConditioningSeconds = conditioningSecondsText.toDoubleOrNull()
-                        ?.takeIf { it in 1.0..20.0 }
+                        ?.takeIf { it in 1.0..60.0 }
                     val displayedConditioningFrames =
                         ceil((pendingConditioningSeconds ?: app.voiceSettings.conditioningMaxSeconds(b)) * modelFrameRate).toInt()
                     OutlinedTextField(
@@ -314,7 +314,7 @@ fun VoicesScreen(app: PocketApp, openModels: () -> Unit) {
                         },
                         label = { Text("Maximum conditioning duration in seconds") },
                         supportingText = {
-                            Text("The speaker encoder uses at most this much audio. This model runs at ${"%.2f".format(modelFrameRate)} frames per second. The entered limit is about $displayedConditioningFrames frames. Longer references do not automatically mean better voice matching.")
+                            Text("The speaker encoder uses at most this much audio, up to 60 seconds. This model runs at ${"%.2f".format(modelFrameRate)} frames per second. The entered limit is about $displayedConditioningFrames frames. Longer references do not automatically mean better voice matching; clean, steady speech matters more.")
                         },
                         isError = pendingConditioningSeconds == null,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),

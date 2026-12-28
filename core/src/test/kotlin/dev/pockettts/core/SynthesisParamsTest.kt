@@ -102,6 +102,27 @@ class SynthesisParamsTest {
     }
 
     @Test
+    fun sixtySecondPromptFitsNativeCacheWithSmallerTextChunks() {
+        // 751 includes a 750-frame (60-second) reference plus its BOS frame.
+        assertEquals(42, maxTokensForVoiceCache(50, 751, 1000, 12.5))
+    }
+
+    @Test
+    fun fortyFiveSecondPromptKeepsTheNormalChunkSizeWithAResizedCache() {
+        assertEquals(50, maxTokensForVoiceCache(50, 564, 850, 12.5))
+    }
+
+    @Test
+    fun cacheTargetGrowsOnlyAsFarAsTheModelExportAllows() {
+        assertEquals(512, kvCacheLengthForVoicePrompt(1000, 200, 1, 50, 12.5))
+        assertEquals(537, kvCacheLengthForVoicePrompt(1000, 250, 1, 50, 12.5))
+        assertEquals(662, kvCacheLengthForVoicePrompt(1000, 375, 1, 50, 12.5))
+        assertEquals(850, kvCacheLengthForVoicePrompt(1000, 563, 1, 50, 12.5))
+        assertEquals(1000, kvCacheLengthForVoicePrompt(1000, 750, 1, 50, 12.5))
+        assertEquals(900, kvCacheLengthForVoicePrompt(900, 750, 1, 50, 12.5))
+    }
+
+    @Test
     fun impossibleVoicePromptIsReportedWithoutAnInvalidNegativeChunkSize() {
         assertEquals(0, maxTokensForVoiceCache(50, 510, 512, 12.5))
     }

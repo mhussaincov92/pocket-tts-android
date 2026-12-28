@@ -157,7 +157,7 @@ class VoiceRecorder(private val sampleRate: Int = 24000) {
      */
     @SuppressLint("MissingPermission")
     fun record(maxSeconds: Int, onLevel: (Float, Float) -> Unit): Audio {
-        require(maxSeconds in 1..20) { "Recording length must be between 1 and 20 seconds." }
+        require(maxSeconds in 1..60) { "Recording length must be between 1 and 60 seconds." }
         val min = AudioRecord.getMinBufferSize(sampleRate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
         val rec = AudioRecord(MediaRecorder.AudioSource.MIC, sampleRate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, max(min, sampleRate))
         check(rec.state == AudioRecord.STATE_INITIALIZED) { "Microphone unavailable" }

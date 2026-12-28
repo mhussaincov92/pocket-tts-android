@@ -6,6 +6,7 @@ import dev.pockettts.android.data.Catalog
 import dev.pockettts.android.data.Downloader
 import dev.pockettts.android.data.ReferenceAudioOptions
 import dev.pockettts.android.data.VoiceConditioningInfo
+import dev.pockettts.android.data.VoiceEncodingMemoryPolicy
 import dev.pockettts.android.data.VoiceOrigin
 import dev.pockettts.core.Audio
 import dev.pockettts.core.AudioOps
@@ -14,6 +15,7 @@ import dev.pockettts.core.SynthesisParams
 import dev.pockettts.core.VoicePrompt
 import dev.pockettts.core.Wav
 import java.io.File
+import kotlin.math.ceil
 
 /** A voice that exists only in memory until the user saves it. */
 class VoiceDraft(
@@ -27,6 +29,7 @@ class VoiceDraft(
     val note: String,
     val processingOptions: ReferenceAudioOptions,
     val conditioningInfo: VoiceConditioningInfo,
+    val processingNotice: String? = null,
 )
 
 /**
@@ -44,34 +47,80 @@ class VoiceLab(private val app: PocketApp) {
         note: String = "",
         maxReferenceSeconds: Double = 20.0,
         token: PocketTtsEngine.CancelToken? = null,
-    ): VoiceDraft = engines.withBundleUse(bundle, token) {
-        require(maxReferenceSeconds in 1.0..20.0) { "Reference length must be between 1 and 20 seconds." }
+    ): VoiceDraft {
+        require(maxReferenceSeconds in 1.0..60.0) {
+            "Reference length must be between 1 and 60 seconds."
+        }
         check(token?.isCancelled != true) { "Cancelled" }
-        // Keep the selected decoded source. Reuse its array when the decoder/recorder has
-        // already applied the selected limit; only allocate when a longer clip needs trimming.
+        // Preserve the complete selected source once. Every retry prepares a shorter copy from
+        // this untouched buffer, so a memory fallback never destroys the original recording.
         val maxSamples = (maxReferenceSeconds * audio.sampleRate).toInt()
         val original = if (audio.samples.size <= maxSamples) audio
             else Audio(audio.samples.copyOf(maxSamples), audio.sampleRate)
-        val options = app.voiceSettings.referenceProcessingOptions().copy(maxReferenceSeconds = maxReferenceSeconds)
-        val prepared = app.voices.prepareReference(original, options)
-        check(token?.isCancelled != true) { "Cancelled" }
-        val ref = prepared.audio
-        require(ref.durationSec >= 1.0) { "Need at least 1 second of speech (got ${"%.1f".format(ref.durationSec)} s)." }
-        val engine = engines.engine(bundle)
-        // ONNX encoding is one native inference call, so it cannot be interrupted halfway.
-        // Check before and immediately afterwards to avoid retaining/saving a cancelled draft.
-        check(token?.isCancelled != true) { "Cancelled" }
-        val encoded = engine.encodeVoiceWithInfo(ref)
-        check(token?.isCancelled != true) { "Cancelled" }
-        val info = VoiceConditioningInfo(
-            bundle = bundle,
-            inputDurationSeconds = encoded.inputDurationSeconds,
-            embeddingFrames = encoded.embedding.frames,
-            frameRate = encoded.frameRate,
-            conditioningLimitFrames = engine.options.maxVoiceFrames,
-            encoderFingerprint = app.conditioning.encoderFingerprint(bundle, engine),
+        val config = app.models.config(bundle)
+            ?: error("Model configuration for $bundle is unavailable.")
+        val conditioningLimitFrames = app.voiceSettings.conditioningMaxFrames(bundle, config.frameRate)
+        val conditioningLimitSeconds = conditioningLimitFrames / config.frameRate
+        val effectiveSeconds = minOf(maxReferenceSeconds, conditioningLimitSeconds, original.durationSec)
+        require(effectiveSeconds >= 1.0) { "Need at least 1 second of usable speech." }
+        val retryLengths = VoiceEncodingMemoryPolicy.retryLengths(ceil(effectiveSeconds).toInt())
+        val baseOptions = app.voiceSettings.referenceProcessingOptions()
+        var lastMemoryError: Throwable? = null
+
+        for ((attemptIndex, retrySeconds) in retryLengths.withIndex()) {
+            check(token?.isCancelled != true) { "Cancelled" }
+            val attemptSeconds = minOf(retrySeconds.toDouble(), effectiveSeconds)
+            val options = baseOptions.copy(maxReferenceSeconds = attemptSeconds)
+            try {
+                val prepared = app.voices.prepareReference(original, options)
+                check(token?.isCancelled != true) { "Cancelled" }
+                val reference = prepared.audio
+                require(reference.durationSec >= 1.0) {
+                    "Need at least 1 second of speech (got ${"%.1f".format(reference.durationSec)} s)."
+                }
+                val attemptFrames = minOf(
+                    conditioningLimitFrames,
+                    ceil(attemptSeconds * config.frameRate).toInt(),
+                ).coerceAtLeast(1)
+                // The encoder is a dedicated Mimi-only ONNX session. It cannot be interrupted
+                // midway through native inference, so cancellation is checked on both sides.
+                val encoded = engines.encodeVoice(
+                    bundle, reference, attemptSeconds, attemptFrames, token,
+                )
+                check(token?.isCancelled != true) { "Cancelled" }
+                val info = VoiceConditioningInfo(
+                    bundle = bundle,
+                    inputDurationSeconds = encoded.inputDurationSeconds,
+                    embeddingFrames = encoded.embedding.frames,
+                    frameRate = encoded.frameRate,
+                    conditioningLimitFrames = conditioningLimitFrames,
+                    encoderFingerprint = app.conditioning.encoderFingerprint(
+                        bundle, app.models.dir(bundle), conditioningLimitFrames,
+                    ),
+                )
+                val notice = if (attemptIndex > 0) {
+                    "The phone ran low on memory, so Pocket TTS retried with a shorter sample. " +
+                        "This voice uses about ${"%.1f".format(encoded.inputDurationSeconds)} seconds " +
+                        "instead of the selected ${"%.1f".format(effectiveSeconds)} seconds. " +
+                        "Your complete ${"%.1f".format(original.durationSec)}-second original recording is still preserved."
+                } else null
+                return VoiceDraft(
+                    bundle, original, reference, encoded.embedding, origin, note, options, info, notice,
+                )
+            } catch (failure: Throwable) {
+                if (token?.isCancelled == true) throw IllegalStateException("Cancelled", failure)
+                if (!VoiceEncodingMemoryPolicy.isMemoryAllocationFailure(failure)) throw failure
+                lastMemoryError = failure
+                // The encoder session is closed before this point. Give Android a chance to
+                // reclaim native and managed buffers before trying a shorter reference.
+                System.gc()
+            }
+        }
+        throw IllegalStateException(
+            "There was not enough available memory to create this voice, even from a short sample. " +
+                "Close unused apps and try again.",
+            lastMemoryError,
         )
-        VoiceDraft(bundle, original, ref, encoded.embedding, origin, note, options, info)
     }
 
     /** Downloads one of Kyutai's public source clips and clones it. */

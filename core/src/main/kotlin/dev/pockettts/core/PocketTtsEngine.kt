@@ -123,6 +123,21 @@ internal fun maxTokensForVoiceCache(
     return low
 }
 
+/** Calculates a model-specific KV cache target for the configured voice-reference duration. */
+fun kvCacheLengthForVoicePrompt(
+    nativeKvCacheLength: Int,
+    maxVoiceFrames: Int,
+    bosFrames: Int,
+    maxTokensPerChunk: Int,
+    frameRate: Double,
+): Int {
+    require(nativeKvCacheLength > 0 && maxVoiceFrames > 0 && bosFrames >= 0 && maxTokensPerChunk > 0)
+    require(frameRate.isFinite() && frameRate > 0.0)
+    val maxAudioFrames = ceil((maxTokensPerChunk / 3.0 + 2.0) * frameRate).toInt()
+    val required = maxVoiceFrames + bosFrames + maxTokensPerChunk + maxAudioFrames + 2
+    return min(nativeKvCacheLength, max(512, required))
+}
+
 data class SynthesisStats(
     val chunks: Int,
     val frames: Int,
@@ -152,9 +167,10 @@ class EngineOptions(
     /** Longest voice prompt kept, in frames (12.5 frames per second). */
     val maxVoiceFrames: Int = 200,
     /**
-     * Positions of the transformer KV cache. The export declares 1000, but a chunk needs at most
-     * voice (<=201) + text (<=50) + audio (<=234) positions; a shorter cache makes every frame
-     * cheaper with bit-identical output. 0 keeps the exported size.
+     * Positions in the transformer KV cache. EngineManager sizes this for the selected voice
+     * reference plus one text chunk and its generated audio, up to the export's native limit.
+     * Longer voice prompts leave fewer positions for text, so synthesis reduces text chunk size
+     * when necessary. Zero keeps the model's exported cache size.
      */
     val kvCacheLength: Int = 512,
     /**
@@ -238,19 +254,29 @@ class PocketTtsEngine(val bundleDir: File, val options: EngineOptions = EngineOp
      */
     private fun patchedLm(file: File): File {
         val target = options.kvCacheLength
-        // Older versions kept a patched copy next to the original; drop it.
+        // Older versions kept a patched copy next to the original; drop those obsolete files.
         File(bundleDir, ".patched").deleteRecursively()
         bundleDir.listFiles()?.filter { Regex(""".*\.kv\d+\.(onnx|ok|tmp)""").matches(it.name) }?.forEach { it.delete() }
-        if (target in 128..16383 && nativeKv in 128..16383 && target != nativeKv) {
-            val patchedFromNative = runCatching { OnnxShapePatcher.patchFile(file, nativeKv, target) }
-                .onFailure { System.err.println("KV cache patch from export size skipped: $it") }
-                .getOrDefault(0)
-            // Older app builds patched the downloaded graph from its export size down to 512
-            // positions in place. If that graph is encountered after upgrade, grow it to this
-            // stable 20-second-capable target rather than silently leaving it at the old size.
-            if (patchedFromNative == 0 && nativeKv != 512 && target != 512) {
-                runCatching { OnnxShapePatcher.patchFile(file, 512, target) }
-                    .onFailure { System.err.println("KV cache patch from legacy 512 size skipped: $it") }
+        if (target in 128..16383 && nativeKv in 128..16383) {
+            val marker = File(bundleDir, "${file.name}.kv-length")
+            val previous = marker.takeIf { it.isFile }?.readText()?.trim()?.toIntOrNull()
+            if (previous != target) {
+                // Track arbitrary sizes selected by the user. The fallback values cover models
+                // already patched by older builds that used 512 or 537 cache positions.
+                val candidates = listOfNotNull(previous, nativeKv, 537, 512).distinct()
+                var changed = 0
+                for (from in candidates) {
+                    if (from == target || from !in 128..16383) continue
+                    changed = runCatching { OnnxShapePatcher.patchFile(file, from, target) }
+                        .onFailure { System.err.println("KV cache patch $from->$target skipped: $it") }
+                        .getOrDefault(0)
+                    if (changed > 0) break
+                }
+                if (changed > 0 || target == nativeKv || target == 537 || target == 512) {
+                    marker.writeText(target.toString())
+                } else {
+                    System.err.println("Could not resize the ONNX KV cache to $target; using the graph's declared size.")
+                }
             }
         }
         return file
@@ -815,5 +841,81 @@ class PocketTtsEngine(val bundleDir: File, val options: EngineOptions = EngineOp
             releaseEncoder()
             closeAll(lmInit); closeAll(mimiInit)
         }
+    }
+}
+
+
+/**
+ * A lightweight voice-cloning encoder that opens only Mimi, not the text conditioner,
+ * transformer, flow model or speech decoder. This keeps peak memory much lower while a new
+ * speaker embedding is created on a phone.
+ */
+class PocketTtsVoiceEncoder(
+    private val bundleDir: File,
+    threads: Int = 2,
+) : Closeable {
+    private val config = BundleConfig.load(File(bundleDir, "bundle.json"))
+    private val env = OrtEnvironment.getEnvironment()
+    private val session: OrtSession
+
+    init {
+        val model = listOf("mimi_encoder.onnx", "mimi_encoder_int8.onnx", "mimi_encoder_int4.onnx")
+            .map { File(bundleDir, it) }.firstOrNull { it.isFile }
+            ?: error("The selected model does not include a Mimi voice encoder.")
+        val opts = OrtSession.SessionOptions()
+        opts.setIntraOpNumThreads(threads.coerceIn(1, 2))
+        opts.setInterOpNumThreads(1)
+        opts.setExecutionMode(OrtSession.SessionOptions.ExecutionMode.SEQUENTIAL)
+        opts.setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT)
+        opts.addConfigEntry("session.intra_op.allow_spinning", "0")
+        session = env.createSession(model.absolutePath, opts)
+    }
+
+    fun encodeVoiceWithInfo(
+        audio: Audio,
+        maxSeconds: Double,
+        maxFrames: Int,
+    ): VoiceEncodingResult {
+        require(maxSeconds.isFinite() && maxSeconds in 1.0..60.0)
+        require(maxFrames > 0)
+        var pcm = if (audio.sampleRate == config.sampleRate) audio.samples
+            else AudioOps.resample(audio.samples, audio.sampleRate, config.sampleRate)
+        val maxSamples = (maxSeconds * config.sampleRate).toInt().coerceAtLeast(config.samplesPerFrame)
+        if (pcm.size > maxSamples) pcm = pcm.copyOf(maxSamples)
+        require(pcm.size >= config.samplesPerFrame) { "Reference audio is too short for the voice encoder." }
+
+        val input = OnnxTensor.createTensor(
+            env,
+            FloatBuffer.wrap(pcm),
+            longArrayOf(1, 1, pcm.size.toLong()),
+        )
+        try {
+            session.run(mapOf("audio" to input)).use { result ->
+                val encoded = result.get(0) as OnnxTensor
+                val dim = encoded.info.shape.lastOrNull()?.toInt()
+                    ?: error("The voice encoder returned an invalid embedding shape.")
+                require(dim == config.conditioningDim) {
+                    "The voice encoder returned $dim values per frame; this model expects ${config.conditioningDim}."
+                }
+                val values = encoded.floatBuffer
+                val data = FloatArray(values.remaining()).also { values.get(it) }
+                val frames = data.size / dim
+                require(frames > 0 && frames * dim == data.size) {
+                    "The voice encoder returned an incomplete speaker embedding."
+                }
+                return VoiceEncodingResult(
+                    embedding = VoicePrompt.Embedding(frames, dim, data).truncated(maxFrames),
+                    inputDurationSeconds = pcm.size.toDouble() / config.sampleRate,
+                    inputSamples = pcm.size,
+                    frameRate = config.frameRate,
+                )
+            }
+        } finally {
+            input.close()
+        }
+    }
+
+    override fun close() {
+        session.close()
     }
 }

@@ -44,4 +44,7 @@ class VoiceConditioningManager(private val voices: VoiceStore) {
 
     fun encoderFingerprint(bundle: String, engine: PocketTtsEngine): String =
         voices.conditioningEncoderFingerprint(bundle, engine)
+
+    fun encoderFingerprint(bundle: String, bundleDir: java.io.File, maxVoiceFrames: Int): String =
+        voices.conditioningEncoderFingerprint(bundle, bundleDir, maxVoiceFrames)
 }

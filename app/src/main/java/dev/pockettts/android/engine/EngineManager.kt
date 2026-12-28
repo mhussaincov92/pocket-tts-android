@@ -10,6 +10,10 @@ import dev.pockettts.android.data.VoiceConditioningManager
 import dev.pockettts.core.BundleConfig
 import dev.pockettts.core.EngineOptions
 import dev.pockettts.core.PocketTtsEngine
+import dev.pockettts.core.PocketTtsVoiceEncoder
+import dev.pockettts.core.Audio
+import dev.pockettts.core.VoiceEncodingResult
+import dev.pockettts.core.kvCacheLengthForVoicePrompt
 import java.io.File
 import dev.pockettts.core.SynthesisParams
 import dev.pockettts.core.SynthesisStats
@@ -315,14 +319,17 @@ class EngineManager(
             require(models.isInstalled(bundle)) { "Model $bundle is not installed" }
             val modelConfig = BundleConfig.load(File(models.dir(bundle), "bundle.json"))
             val maxVoiceFrames = voiceSettings.conditioningMaxFrames(bundle, modelConfig.frameRate)
-            // Keep the cache target stable for this model across preference changes. It is sized
-            // for the maximum supported 20-second reference so a model first warmed at 16 seconds
-            // can later use 20 seconds without needing to grow an ONNX graph already patched to 512.
-            val maxVoiceFramesForCache = ceil(20.0 * modelConfig.frameRate).toInt()
-            val maxAudioFrames = ceil((modelConfig.maxTokenPerChunk / 3.0 + 2.0) * modelConfig.frameRate).toInt()
+            // Size the transformer's KV cache for this model's selected conditioning duration.
+            // Short-reference users do not pay the memory cost of a 60-second prompt; longer
+            // prompts use adaptive text chunking if the ONNX export caps the cache size.
             val bosFrames = if (modelConfig.insertBosBeforeVoice) 1 else 0
-            val requiredKvCache = maxVoiceFramesForCache + bosFrames + modelConfig.maxTokenPerChunk + maxAudioFrames + 2
-            val kvCacheLength = minOf(modelConfig.kvCacheLength, maxOf(512, requiredKvCache))
+            val kvCacheLength = kvCacheLengthForVoicePrompt(
+                nativeKvCacheLength = modelConfig.kvCacheLength,
+                maxVoiceFrames = maxVoiceFrames,
+                bosFrames = bosFrames,
+                maxTokensPerChunk = modelConfig.maxTokenPerChunk,
+                frameRate = modelConfig.frameRate,
+            )
             val opts = EngineOptions(
                 maxVoiceFrames = maxVoiceFrames,
                 kvCacheLength = kvCacheLength,
@@ -355,6 +362,30 @@ class EngineManager(
 
     /** Loads (or returns) the engine of [bundle]. Blocking: call off the main thread. */
     fun engine(bundle: String): PocketTtsEngine = load(bundle).engine
+
+    /**
+     * Creates a speaker embedding with only the model's Mimi encoder loaded. The full speech
+     * stack is released first to reduce peak memory while cloning; new speech waits until encoding
+     * finishes, then reloads the normal engine when needed.
+     */
+    fun encodeVoice(
+        bundle: String,
+        audio: Audio,
+        maxSeconds: Double,
+        maxFrames: Int,
+        token: PocketTtsEngine.CancelToken? = null,
+    ): VoiceEncodingResult = withBundleMaintenance(bundle) {
+        require(models.isInstalled(bundle)) { "Model $bundle is not installed" }
+        check(token?.isCancelled != true) { "Cancelled" }
+        val victim = synchronized(lock) { loaded.remove(bundle) }
+        victim?.let(::closeLoaded)
+        check(token?.isCancelled != true) { "Cancelled" }
+        PocketTtsVoiceEncoder(models.dir(bundle), prefs.lmThreads.coerceIn(1, 2)).use { encoder ->
+            val result = encoder.encodeVoiceWithInfo(audio, maxSeconds, maxFrames)
+            check(token?.isCancelled != true) { "Cancelled" }
+            result
+        }
+    }
 
     /** Conditions (or returns the cached) voice [voiceId] for [bundle]. Blocking. */
     fun voice(bundle: String, voiceId: String): PocketTtsEngine.ConditionedVoice {

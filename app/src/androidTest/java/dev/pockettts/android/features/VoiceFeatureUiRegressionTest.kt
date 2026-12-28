@@ -118,18 +118,21 @@ class VoiceFeatureUiRegressionTest {
 
     @Test
     fun longerCloneDialogOffersAnAccessibleActionToUseTheFullSelectedDuration() {
+        app.voiceSettings.setReferenceProcessingOptions(
+            app.voiceSettings.referenceProcessingOptions().copy(maxReferenceSeconds = 60.0),
+        )
         compose.setContent { MaterialTheme { CreateVoiceDialog(app, spec.id, CreateMode.RECORD, onDismiss = {}) } }
 
-        compose.onNodeWithText("Use all 20 seconds for cloning").assertExists()
-        compose.onNodeWithText("Use all 20 seconds for cloning").performClick()
+        compose.onNodeWithText("Use all 60 seconds for cloning").assertExists()
+        compose.onNodeWithText("Use all 60 seconds for cloning").performClick()
         compose.waitUntil(timeoutMillis = 5_000) {
-            app.prefs.conditioningMaxSeconds(spec.id) == 20.0
+            app.prefs.conditioningMaxSeconds(spec.id) == 60.0
         }
         compose.waitForIdle()
 
-        assertEquals(20.0, app.prefs.conditioningMaxSeconds(spec.id), 0.001)
+        assertEquals(60.0, app.prefs.conditioningMaxSeconds(spec.id), 0.001)
         compose.onNodeWithText(
-            "This model's current encoder limit covers the selected 20 seconds.",
+            "This model's current encoder limit covers the selected 60 seconds.",
             substring = true,
         ).assertExists()
     }
