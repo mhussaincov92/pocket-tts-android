@@ -28,8 +28,8 @@ sealed class VoicePrompt {
                 val frames = (t.elementCount / dim).toInt()
                 return Embedding(frames, dim, t.floats())
             }
-
- }
+        }
+    }
 
     /**
      * A precomputed transformer state ("model state" safetensors, as exported by
