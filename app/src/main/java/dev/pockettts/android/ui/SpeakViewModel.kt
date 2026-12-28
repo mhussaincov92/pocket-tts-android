@@ -83,26 +83,31 @@ class SpeakViewModel(app: Application) : AndroidViewModel(app) {
             var p: PcmPlayer? = null
             var writer: StreamingWavWriter? = null
             try {
-                val eng = pocket.engines.engine(bundle)
-                ui.update { it.copy(phase = "Preparing voice…", chunks = eng.planChunks(text, params(s)).map { c -> c.text }) }
-                if (t.isCancelled) return@launch
-                ui.update { it.copy(phase = "Preparing voice and starting speech…") }
                 val exportDir = File(pocket.cacheDir, "exports").apply { mkdirs() }
                 val export = File.createTempFile("pocket-tts-", ".wav", exportDir)
                 val wavWriter = StreamingWavWriter(export, 24000)
                 writer = wavWriter
                 val audioPlayer = PcmPlayer().also { player = it; p = it }
                 val proc = SpeechRateProcessor(24000).apply { speed = s.speed; pitch = s.pitch }
-                val stats = pocket.engines.synthesize(bundle, voiceId, text, params(s), t) { pcm ->
-                    val processed = proc.process(pcm)
-                    wavWriter.write(processed)
-                    audioPlayer.write(processed)
+                val stats = pocket.engines.withBundleUse(bundle, t) {
+                    val eng = pocket.engines.engine(bundle)
+                    ui.update { it.copy(phase = "Preparing voice…", chunks = eng.planChunks(text, params(s)).map { c -> c.text }) }
+                    check(!t.isCancelled) { "Speech cancelled." }
+                    ui.update { it.copy(phase = "Preparing voice and starting speech…") }
+                    val synthesis = pocket.engines.synthesize(bundle, voiceId, text, params(s), t) { pcm ->
+                        val processed = proc.process(pcm)
+                        wavWriter.write(processed)
+                        audioPlayer.write(processed)
+                    }
+                    val tail = proc.flush()
+                    wavWriter.write(tail)
+                    audioPlayer.write(tail)
+                    if (!t.isCancelled && !synthesis.cancelled) {
+                        lastAudioFile = wavWriter.finish()
+                    }
+                    synthesis
                 }
-                val tail = proc.flush()
-                wavWriter.write(tail)
-                audioPlayer.write(tail)
                 if (!t.isCancelled && !stats.cancelled) {
-                    lastAudioFile = wavWriter.finish()
                     ui.update { it.copy(stats = stats, hasAudio = true, phase = "Playing…") }
                     audioPlayer.drain()
                 } else {
