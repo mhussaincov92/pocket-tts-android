@@ -364,24 +364,26 @@ class EngineManager(
      */
     fun recondition(bundle: String, voiceId: String) {
         require(voiceId.startsWith("c:")) { "Only saved custom voices can be reconditioned." }
-        withVoiceMaintenance(voiceId) {
-            val loadedModel = load(bundle)
-            synchronized(bundleLock(bundle)) {
-                synchronized(lock) { loadedModel.voices.remove(voiceId)?.close() }
-                val embedding = conditioning.customEmbedding(
-                    voiceId.removePrefix("c:"), bundle, loadedModel.engine,
-                    useCache = voiceSettings.conditioningCacheEnabled(bundle),
-                    forceRebuild = true,
-                )
-                val conditioned = loadedModel.engine.conditionVoice(embedding)
-                synchronized(lock) { loadedModel.voices[voiceId] = conditioned }
+        withBundleUse(bundle) {
+            withVoiceMaintenance(voiceId) {
+                val loadedModel = load(bundle)
+                synchronized(bundleLock(bundle)) {
+                    synchronized(lock) { loadedModel.voices.remove(voiceId)?.close() }
+                    val embedding = conditioning.customEmbedding(
+                        voiceId.removePrefix("c:"), bundle, loadedModel.engine,
+                        useCache = voiceSettings.conditioningCacheEnabled(bundle),
+                        forceRebuild = true,
+                    )
+                    val conditioned = loadedModel.engine.conditionVoice(embedding)
+                    synchronized(lock) { loadedModel.voices[voiceId] = conditioned }
+                }
             }
         }
     }
 
     /** Condition an ad-hoc prompt (previews while creating a voice). Caller must close it. */
     fun conditionTransient(bundle: String, prompt: VoicePrompt): PocketTtsEngine.ConditionedVoice =
-        engine(bundle).conditionVoice(prompt)
+        withBundleUse(bundle) { engine(bundle).conditionVoice(prompt) }
 
     /** Drops the cached state of a voice in every loaded model, e.g. after it was deleted. */
     fun forgetVoice(voiceId: String) = synchronized(lock) {
