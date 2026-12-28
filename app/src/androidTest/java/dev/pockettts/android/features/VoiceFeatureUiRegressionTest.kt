@@ -122,6 +122,9 @@ class VoiceFeatureUiRegressionTest {
 
         compose.onNodeWithText("Use all 20 seconds for cloning").assertExists()
         compose.onNodeWithText("Use all 20 seconds for cloning").performClick()
+        compose.waitUntil(timeoutMillis = 5_000) {
+            app.prefs.conditioningMaxSeconds(spec.id) == 20.0
+        }
         compose.waitForIdle()
 
         assertEquals(20.0, app.prefs.conditioningMaxSeconds(spec.id), 0.001)
