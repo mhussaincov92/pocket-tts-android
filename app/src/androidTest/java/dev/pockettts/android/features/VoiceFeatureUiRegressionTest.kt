@@ -2,8 +2,10 @@ package dev.pockettts.android.features
 
 import android.content.Context
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.isToggleable
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onNodeWithTag
@@ -22,6 +24,7 @@ import dev.pockettts.android.ui.CreateVoiceDialog
 import dev.pockettts.android.ui.CreateMode
 import dev.pockettts.android.ui.SpeakScreen
 import dev.pockettts.android.ui.VoicesScreen
+import dev.pockettts.android.ui.AccessibleSwitchRow
 import dev.pockettts.core.Audio
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -63,6 +66,38 @@ class VoiceFeatureUiRegressionTest {
         FileRoots.clear(context)
         context.getSharedPreferences("pocket_tts", Context.MODE_PRIVATE)
             .edit().clear().commit()
+    }
+
+    @Test
+    fun accessibleSwitchRowInvokesItsToggleCallbackExactlyOnce() {
+        val checked = mutableStateOf(false)
+        var callbackCount = 0
+        val accessibleName = "Enable the isolated accessible switch test"
+
+        compose.setContent {
+            MaterialTheme {
+                AccessibleSwitchRow(
+                    title = "Accessible switch test",
+                    description = "A diagnostic control used to verify one semantic activation.",
+                    checked = checked.value,
+                    accessibleDescription = accessibleName,
+                    onCheckedChange = { next ->
+                        callbackCount += 1
+                        checked.value = next
+                    },
+                    testTag = "isolated-accessible-switch",
+                )
+            }
+        }
+
+        compose.onNode(
+            hasContentDescription(accessibleName).and(isToggleable()),
+        ).assertExists().performClick()
+        compose.waitUntil(timeoutMillis = 1_000) { checked.value }
+
+        assertTrue(checked.value)
+        assertEquals("One activation must call the switch callback once.", 1, callbackCount)
+        compose.onNodeWithTag("isolated-accessible-switch").assertIsOn()
     }
 
     @Test
