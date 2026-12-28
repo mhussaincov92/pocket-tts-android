@@ -88,21 +88,24 @@ class SpeakViewModel(app: Application) : AndroidViewModel(app) {
                 if (t.isCancelled) return@launch
                 ui.update { it.copy(phase = "Preparing voice and starting speech…") }
                 p = PcmPlayer().also { player = it }
-                val export = File.createTempFile("pocket-tts-", ".wav", pocket.cacheDir)
-                writer = StreamingWavWriter(export, 24000)
+                val exportDir = File(pocket.cacheDir, "exports").apply { mkdirs() }
+                val export = File.createTempFile("pocket-tts-", ".wav", exportDir)
+                val wavWriter = StreamingWavWriter(export, 24000)
+                writer = wavWriter
+                val audioPlayer = PcmPlayer().also { player = it; p = it }
                 val proc = SpeechRateProcessor(24000).apply { speed = s.speed; pitch = s.pitch }
                 val stats = pocket.engines.synthesize(bundle, voiceId, text, params(s), t) { pcm ->
                     val processed = proc.process(pcm)
-                    writer.write(processed)
-                    p.write(processed)
+                    wavWriter.write(processed)
+                    audioPlayer.write(processed)
                 }
                 val tail = proc.flush()
-                writer.write(tail)
-                p.write(tail)
+                wavWriter.write(tail)
+                audioPlayer.write(tail)
                 if (!t.isCancelled && !stats.cancelled) {
-                    lastAudioFile = writer.finish()
+                    lastAudioFile = wavWriter.finish()
                     ui.update { it.copy(stats = stats, hasAudio = true, phase = "Playing…") }
-                    p.drain()
+                    audioPlayer.drain()
                 } else {
                     ui.update { it.copy(stats = stats, hasAudio = false, phase = "Speech cancelled.") }
                 }
