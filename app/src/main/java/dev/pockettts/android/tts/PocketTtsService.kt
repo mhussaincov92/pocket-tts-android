@@ -46,14 +46,15 @@ internal class SynthesisCallbackCompletion(private val callback: SynthesisCallba
  */
 internal class SynthesisStopGate {
     private var generation = 0L
+    private val activeTokens = LinkedHashSet<PocketTtsEngine.CancelToken>()
 
     @Synchronized
     fun snapshot(): Long = generation
 
     /**
-     * Checks the request generation and publishes its token under the same lock used by stop().
-     * This closes both sides of the race: stop cannot miss a not-yet-published token, and a
-     * request that started before stop cannot publish a fresh token afterwards.
+     * Checks the request generation and records its token under the same lock used by stop().
+     * A stop therefore cannot miss a token being published or let an older request publish one
+     * after the stop. Tokens are service-scoped so onStop never cancels app-only Speak requests.
      */
     @Synchronized
     fun startIfCurrent(
@@ -61,13 +62,18 @@ internal class SynthesisStopGate {
         createToken: () -> PocketTtsEngine.CancelToken,
     ): PocketTtsEngine.CancelToken? {
         if (generation != snapshot) return null
-        return createToken()
+        return createToken().also { activeTokens.add(it) }
     }
 
     @Synchronized
-    fun stop(cancelCurrent: () -> Unit) {
+    fun stop() {
         generation += 1
-        cancelCurrent()
+        activeTokens.forEach(PocketTtsEngine.CancelToken::cancel)
+    }
+
+    @Synchronized
+    fun finish(token: PocketTtsEngine.CancelToken) {
+        activeTokens.remove(token)
     }
 }
 
@@ -227,9 +233,8 @@ class PocketTtsService : TextToSpeechService() {
     // ------------------------------------------------------------------ synthesis
 
     override fun onStop() {
-        // Cancel the EngineManager's actual latest token while holding the same gate used when a
-        // request publishes a token. This also avoids a stale service-local token in overlapping calls.
-        stopGate.stop { app.engines.cancelCurrent() }
+        // Cancel all system-TTS requests, but do not cancel an unrelated app-only Speak request.
+        stopGate.stop()
     }
 
     override fun onSynthesizeText(request: SynthesisRequest, callback: SynthesisCallback) {
@@ -305,6 +310,8 @@ class PocketTtsService : TextToSpeechService() {
                 Log.e(TAG, "synthesis failed", t)
             }
             if (errorCode != null) completion.fail(errorCode) else completion.finish()
+        } finally {
+            stopGate.finish(token)
         }
     }
 

@@ -48,7 +48,6 @@ import java.io.File
 import java.util.Collections
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.atomic.AtomicInteger
-import java.util.concurrent.atomic.AtomicReference
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.zip.ZipEntry
@@ -375,16 +374,26 @@ class VoiceFeatureRegressionTest {
     }
 
     @Test
-    fun systemTtsStopBetweenRequestAndTokenPublicationCancelsTheNewJob() {
+    fun systemTtsStopOnlyCancelsServiceOwnedTokens() {
         val gate = SynthesisStopGate()
-        val requestGeneration = gate.snapshot()
+        val serviceToken = gate.startIfCurrent(gate.snapshot()) { PocketTtsEngine.CancelToken() }!!
+        val appSpeakToken = PocketTtsEngine.CancelToken()
 
-        // Reproduce onStop() landing after the request starts but before its token is published.
-        gate.stop(null)
-        val token = PocketTtsEngine.CancelToken()
-        gate.cancelIfStoppedSince(requestGeneration, token)
+        gate.stop()
 
-        assertTrue(token.isCancelled)
+        assertTrue(serviceToken.isCancelled)
+        assertFalse("Stopping Android TTS must not cancel the app-only Speak request", appSpeakToken.isCancelled)
+    }
+
+    @Test
+    fun finishedSystemTtsTokensAreNotCancelledByLaterStops() {
+        val gate = SynthesisStopGate()
+        val token = gate.startIfCurrent(gate.snapshot()) { PocketTtsEngine.CancelToken() }!!
+
+        gate.finish(token)
+        gate.stop()
+
+        assertFalse(token.isCancelled)
     }
 
     @Test
@@ -477,7 +486,7 @@ class VoiceFeatureRegressionTest {
         val requestGeneration = gate.snapshot()
         val created = AtomicInteger()
 
-        gate.stop { }
+        gate.stop()
         val token = gate.startIfCurrent(requestGeneration) {
             created.incrementAndGet()
             PocketTtsEngine.CancelToken()
@@ -491,7 +500,6 @@ class VoiceFeatureRegressionTest {
     fun systemTtsStopCannotMissATokenBeingPublished() {
         val gate = SynthesisStopGate()
         val requestGeneration = gate.snapshot()
-        val active = AtomicReference<PocketTtsEngine.CancelToken?>()
         val entered = CountDownLatch(1)
         val finishCreate = CountDownLatch(1)
         val executor = Executors.newFixedThreadPool(2)
@@ -499,7 +507,6 @@ class VoiceFeatureRegressionTest {
             val starting = executor.submit<PocketTtsEngine.CancelToken?> {
                 gate.startIfCurrent(requestGeneration) {
                     PocketTtsEngine.CancelToken().also {
-                        active.set(it)
                         entered.countDown()
                         check(finishCreate.await(5, TimeUnit.SECONDS))
                     }
@@ -507,7 +514,7 @@ class VoiceFeatureRegressionTest {
             }
             assertTrue(entered.await(5, TimeUnit.SECONDS))
             val stopping = executor.submit {
-                gate.stop { active.get()?.cancel() }
+                gate.stop()
             }
             finishCreate.countDown()
             val token = starting.get(5, TimeUnit.SECONDS)
