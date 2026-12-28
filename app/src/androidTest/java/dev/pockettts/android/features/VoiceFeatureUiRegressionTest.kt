@@ -6,6 +6,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsOn
+import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.isToggleable
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onNodeWithTag
@@ -253,7 +254,12 @@ class VoiceFeatureUiRegressionTest {
         compose.setContent { MaterialTheme { SpeakScreen(app, openModels = {}) } }
         compose.onNodeWithText("Generation settings").performClick()
 
-        compose.onNode(hasContentDescription("Limit random generation noise in Speak", substring = true).and(isToggleable())).performClick()
+        val noiseClampSwitch = compose.onNode(
+            hasContentDescription("Limit random generation noise in Speak", substring = true).and(isToggleable()),
+        )
+        noiseClampSwitch.assertIsOff()
+        noiseClampSwitch.performClick()
+        noiseClampSwitch.assertIsOn()
         waitForTag("speak-noise-clamp")
         compose.onNodeWithTag("speak-noise-clamp").performTextReplacement("0.5")
         compose.onNodeWithTag("speak-min-frames-eos").performTextReplacement("8")
