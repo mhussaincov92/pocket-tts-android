@@ -75,6 +75,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+import kotlin.math.ceil
 
 enum class CreateMode(val title: String, val icon: ImageVector, val blurb: String) {
     RECORD("Record", Icons.Default.Mic, "Clone from 1–20 s of your microphone"),
@@ -305,7 +306,7 @@ fun VoicesScreen(app: PocketApp, openModels: () -> Unit) {
                     val pendingConditioningSeconds = conditioningSecondsText.toDoubleOrNull()
                         ?.takeIf { it in 1.0..20.0 }
                     val displayedConditioningFrames =
-                        ((pendingConditioningSeconds ?: app.voiceSettings.conditioningMaxSeconds(b)) * modelFrameRate).toInt()
+                        ceil((pendingConditioningSeconds ?: app.voiceSettings.conditioningMaxSeconds(b)) * modelFrameRate).toInt()
                     OutlinedTextField(
                         value = conditioningSecondsText,
                         onValueChange = { raw ->
