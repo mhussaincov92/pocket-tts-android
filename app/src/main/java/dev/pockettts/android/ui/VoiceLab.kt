@@ -75,12 +75,18 @@ class VoiceLab(private val app: PocketApp) {
     }
 
     /** Downloads one of Kyutai's public source clips and clones it. */
-    fun cloneFromLibrary(bundle: String, key: String): VoiceDraft {
+    fun cloneFromLibrary(
+        bundle: String,
+        key: String,
+        token: PocketTtsEngine.CancelToken? = null,
+    ): VoiceDraft {
+        check(token?.isCancelled != true) { "Cancelled" }
         val v = Catalog.builtin(key) ?: error("Unknown voice $key")
         val path = v.origin ?: error("${v.label} has no public source clip")
         val f = File(app.cacheDir, "clips/${path.replace('/', '_')}")
         if (!f.exists()) kotlinx.coroutines.runBlocking { Downloader.download(Catalog.clipUrl(path), f) {} }
-        return clone(bundle, Wav.read(f), VoiceOrigin.LIBRARY, "from ${v.label}")
+        check(token?.isCancelled != true) { "Cancelled" }
+        return clone(bundle, Wav.read(f), VoiceOrigin.LIBRARY, "from ${v.label}", token = token)
     }
 
     /** Has a voice read the reference text (a few seconds of varied speech). */
