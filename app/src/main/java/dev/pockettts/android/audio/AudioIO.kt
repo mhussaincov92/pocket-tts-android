@@ -118,6 +118,7 @@ class StreamingWavWriter(
 
     fun finish(): File {
         check(!finished) { "The audio file has already been finalised." }
+        require(dataBytes > 0L) { "No audio was written to the WAV file." }
         val header = java.nio.ByteBuffer.allocate(44).order(ByteOrder.LITTLE_ENDIAN)
         header.put("RIFF".toByteArray())
         header.putInt(36 + dataBytes.toInt())
