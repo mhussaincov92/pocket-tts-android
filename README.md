@@ -29,9 +29,10 @@ An unofficial, fully on-device Android port of [Kyutai's Pocket TTS](https://git
     make generation extraordinarily slow and exceed useful Float32 sampler-time precision.
   * **Voices**: the 27 Kyutai voices (downloaded on demand) plus your own voices:
     * **Record**: choose a capture limit from 1 to 20 seconds (20 seconds by default). The original decoded recording is retained separately from the processed model reference. Consent is required.
-    * **Import**: choose audio from any supported file; the selected first 1–20 seconds are retained as the decoded source, then processed into a separate model reference.
+    * **Import**: choose audio from any supported file; only the selected first 1–20 seconds are decoded and retained as the source, then processed into a separate model reference. The decoder downmixes straight into a bounded mono buffer rather than keeping a second full interleaved audio copy in memory. Decoding can be cancelled.
     * **Prepare a reference**: choose Original, Clean or Enhanced as a starting point, then edit silence trimming, silence threshold and padding, peak or average-RMS normalisation, lightweight noise gating and gentle enhancement independently. These settings are shared across models because each saved voice has one prepared reference recording. They do not alter existing voices until you choose to reprocess one from its preserved source.
-    * **Conditioning**: set the maximum reference duration separately for each model, using that model's actual frame rate. You can disable saved speaker-embedding reuse or rebuild a custom voice's embedding. Cache reuse checks the source audio, encoder and saved tensor identity.
+    * **Conditioning**: each model has its own maximum encoder duration (1–20 seconds; 16 seconds by default), converted using that model's actual frame rate. When the selected recording is longer than the current model limit, the clone dialog offers an accessible **Use all N seconds for cloning** action. It explains that increasing the limit may take longer and use more memory, then stops speech using that model, clears derived embedding caches and applies the new setting. You can also change the limit under Voice preparation and conditioning settings. Cache reuse checks the source audio, encoder and saved tensor identity.
+    * **Longer-reference handling**: the encoder reports the actual duration it receives. The transformer cache is sized for the supported 20-second reference where the model export allows it. If the model's cache is tighter, Pocket TTS automatically reduces the text chunk size enough to leave room for the voice and generated audio, rather than silently cutting the utterance short.
     * **Processing limits**: noise reduction is a simple gate, not studio denoising, and can soften quiet syllables. Enhancement is a gentle high-pass filter and compressor, not AI voice restoration, and may change vocal tone. Original skips optional cleanup but still converts audio to the mono 24 kHz format required by the model.
     * **Kyutai library**: clone the public source clip of a built-in voice, which gives you an
       editable copy.
@@ -52,6 +53,14 @@ An unofficial, fully on-device Android port of [Kyutai's Pocket TTS](https://git
     to improve speech quality.
 
 Speech processing and voice storage stay on the phone. Network use is for downloading model files and preset voices; voice backups leave the phone only when the user explicitly exports or shares one.
+
+### Memory use and audio buffering
+
+Pocket TTS keeps the most recently used two model sessions and three conditioned voice states per model when those items are idle. It does not evict a model or voice tensor while an utterance, encoder operation or voice preview is using it. If every cached model/voice is busy, the cache may temporarily exceed those targets and is trimmed when work finishes.
+
+Android memory-pressure callbacks are handled off the UI/TTS callback thread. Idle models can be released; active screen-reader speech is allowed to finish. Hiding the app window alone is not treated as a low-memory warning.
+
+Speak writes its shareable WAV as audio is generated instead of keeping the entire utterance in a list of PCM arrays and then concatenating another full-size copy. Voice imports are decoded only up to the selected duration, directly into bounded mono audio. A new voice intentionally keeps both the decoded source and its processed reference so the user can audition them and reprocess later; for a 20-second clip, the two audio buffers are still retained while the draft is being reviewed. A single ONNX voice-encoder call cannot be interrupted midway, so cancellation takes effect immediately before or after that call, not inside it.
 
 ## Versioning
 
@@ -177,7 +186,7 @@ The fork-specific voice-library regression suite is separate:
 ./gradlew :app:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=dev.pockettts.android.features.VoiceFeatureRegressionTest,dev.pockettts.android.features.VoiceFeatureUiRegressionTest
 ```
 
-It runs only the two fork-specific regression classes for `.pocketvoice` backup/import and built-in-voice visibility, including Compose screen controls. It uses synthetic audio, requires no downloaded model, and does not repeat the upstream ONNX, tokenizer, synthesis or benchmark instrumentation tests. GitHub Actions runs this class on an Android 16 (API 36) emulator when the relevant feature code changes.
+It runs the fork-specific regression classes for `.pocketvoice` backup/import, reference processing, 20-second source/conditioning behaviour, streaming WAV export, built-in-voice visibility and Compose screen controls. It uses synthetic audio and requires no downloaded model; it does not replace the upstream ONNX, tokenizer, synthesis or benchmark instrumentation tests. GitHub Actions runs these classes on an Android 16 (API 36) emulator when the relevant feature code changes.
 
 ## Install
 
