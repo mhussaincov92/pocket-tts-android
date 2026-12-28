@@ -188,6 +188,7 @@ class VoiceRecorder(private val sampleRate: Int = 24000) {
 }
 
 /** Decodes supported audio files to a bounded mono float buffer without retaining multichannel PCM bytes. */
+object AudioDecoder {
     fun decode(
         context: Context,
         uri: Uri,
