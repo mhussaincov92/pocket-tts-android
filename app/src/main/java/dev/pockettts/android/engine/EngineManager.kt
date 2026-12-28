@@ -74,9 +74,39 @@ class EngineManager(
     /** The real synthesis tokens, grouped by voice so maintenance can stop system TTS as well as Speak. */
     private val activeVoiceTokens = HashMap<String, MutableSet<PocketTtsEngine.CancelToken>>()
     /** Tokens grouped by model so releasing one language cannot cancel another model's speech. */
-    private val activeBundleTokens = HashMap<String, MutableSet<PocketTtsEngine.CancelToken>>()
+    private val activeBundleTokens = HashMap<String, MutableMap<PocketTtsEngine.CancelToken, Int>>()
     private val voicesUnderMaintenance = HashSet<String>()
     private val bundlesUnderMaintenance = HashSet<String>()
+    /** Tracks nested maintenance calls so a settings update can safely call release(bundle). */
+    private val bundleMaintenanceDepth = ThreadLocal.withInitial { HashMap<String, Int>() }
+
+    private fun registerBundleToken(bundle: String, token: PocketTtsEngine.CancelToken) {
+        val tokens = activeBundleTokens.getOrPut(bundle) { HashMap() }
+        tokens[token] = (tokens[token] ?: 0) + 1
+    }
+
+    private fun unregisterBundleToken(bundle: String, token: PocketTtsEngine.CancelToken) {
+        activeBundleTokens[bundle]?.let { tokens ->
+            val remaining = (tokens[token] ?: 1) - 1
+            if (remaining <= 0) tokens.remove(token) else tokens[token] = remaining
+            if (tokens.isEmpty()) activeBundleTokens.remove(bundle)
+        }
+    }
+
+    private fun isBundleMaintenanceOwner(bundle: String): Boolean =
+        (bundleMaintenanceDepth.get()[bundle] ?: 0) > 0
+
+    private fun enterBundleMaintenance(bundle: String) {
+        val depths = bundleMaintenanceDepth.get()
+        depths[bundle] = (depths[bundle] ?: 0) + 1
+    }
+
+    private fun leaveBundleMaintenance(bundle: String) {
+        val depths = bundleMaintenanceDepth.get()
+        val remaining = (depths[bundle] ?: 1) - 1
+        if (remaining <= 0) depths.remove(bundle) else depths[bundle] = remaining
+        if (depths.isEmpty()) bundleMaintenanceDepth.remove()
+    }
 
     private fun beginVoiceUse(
         voiceId: String,
@@ -98,7 +128,7 @@ class EngineManager(
         enterBundleUse(bundle)
         if (token != null) {
             activeVoiceTokens.getOrPut(voiceId) { HashSet() }.add(token)
-            activeBundleTokens.getOrPut(bundle) { HashSet() }.add(token)
+            registerBundleToken(bundle, token)
         }
     }
 
@@ -114,17 +144,12 @@ class EngineManager(
             }
             activeBundleUses[bundle] = (activeBundleUses[bundle] ?: 0) + 1
             enterBundleUse(bundle)
-            if (token != null) activeBundleTokens.getOrPut(bundle) { HashSet() }.add(token)
+            if (token != null) registerBundleToken(bundle, token)
         }
 
     private fun endBundleUse(bundle: String, token: PocketTtsEngine.CancelToken? = null) =
         maintenanceLock.withLock {
-            if (token != null) {
-                activeBundleTokens[bundle]?.let { tokens ->
-                    tokens.remove(token)
-                    if (tokens.isEmpty()) activeBundleTokens.remove(bundle)
-                }
-            }
+            if (token != null) unregisterBundleToken(bundle, token)
             val remaining = (activeBundleUses[bundle] ?: 1) - 1
             if (remaining <= 0) activeBundleUses.remove(bundle) else activeBundleUses[bundle] = remaining
             leaveBundleUse(bundle)
@@ -159,10 +184,7 @@ class EngineManager(
                 tokens.remove(token)
                 if (tokens.isEmpty()) activeVoiceTokens.remove(voiceId)
             }
-            activeBundleTokens[bundle]?.let { tokens ->
-                tokens.remove(token)
-                if (tokens.isEmpty()) activeBundleTokens.remove(bundle)
-            }
+            unregisterBundleToken(bundle, token)
         }
         val remaining = (activeVoiceUses[voiceId] ?: 1) - 1
         if (remaining <= 0) activeVoiceUses.remove(voiceId) else activeVoiceUses[voiceId] = remaining
@@ -210,14 +232,23 @@ class EngineManager(
      * Serialises a model-wide settings/cache change against every active use of that model.
      * Active speech for this model is cancelled; new work for it waits until [operation] finishes.
      */
-    fun <T> withBundleMaintenance(bundle: String, operation: () -> T): T =
-        maintenanceOperationLock.withLock {
+    fun <T> withBundleMaintenance(bundle: String, operation: () -> T): T {
+        if (isBundleMaintenanceOwner(bundle)) {
+            enterBundleMaintenance(bundle)
+            try {
+                return operation()
+            } finally {
+                leaveBundleMaintenance(bundle)
+            }
+        }
+        return maintenanceOperationLock.withLock {
             var claimed = false
+            var entered = false
             try {
                 val tokensToCancel = maintenanceLock.withLock {
                     check(bundlesUnderMaintenance.add(bundle)) { "This model is already being updated." }
                     claimed = true
-                    activeBundleTokens[bundle]?.toList().orEmpty()
+                    activeBundleTokens[bundle]?.keys?.toList().orEmpty()
                 }
                 tokensToCancel.forEach { it.cancel() }
                 maintenanceLock.withLock {
@@ -228,14 +259,18 @@ class EngineManager(
                         throw IllegalStateException("Interrupted while waiting for model use to stop.", interrupted)
                     }
                 }
+                enterBundleMaintenance(bundle)
+                entered = true
                 operation()
             } finally {
+                if (entered) leaveBundleMaintenance(bundle)
                 if (claimed) maintenanceLock.withLock {
                     bundlesUnderMaintenance.remove(bundle)
                     maintenanceChanged.signalAll()
                 }
             }
         }
+    }
 
     fun isLoaded(bundle: String): Boolean = synchronized(lock) { bundle in loaded }
 
@@ -398,19 +433,56 @@ class EngineManager(
 
     /** Unloads one model, or all of them (settings changed, model deleted, memory pressure). */
     fun release(bundle: String? = null) {
-        val tokensToCancel = maintenanceLock.withLock {
-            if (bundle == null) activeBundleTokens.values.flatMap { it.toList() }.distinct()
-            else activeBundleTokens[bundle]?.toList().orEmpty()
+        if (bundle == null) {
+            // Also stop a job created by the UI that has not entered the synthesis call yet.
+            current?.cancel()
+            val targets = synchronized(lock) { loaded.keys.toList() }
+            targets.forEach { release(it) }
+            return
         }
-        // A full release also stops a newly-created job that has not entered synthesis yet.
-        // A model-specific release only stops registered jobs using that exact bundle.
-        if (bundle == null) current?.cancel()
-        tokensToCancel.forEach { it.cancel() }
-        val victims = synchronized(lock) {
-            val keys = if (bundle == null) loaded.keys.toList() else listOfNotNull(bundle.takeIf { it in loaded })
-            keys.map { loaded.remove(it)!! }
+        withBundleMaintenance(bundle) {
+            val victim = synchronized(lock) { loaded.remove(bundle) }
+            victim?.let(::closeLoaded)
         }
-        victims.forEach { closeLoaded(it) }
+    }
+
+    /**
+     * Reacts to genuine running-memory pressure without interrupting active speech. A low warning
+     * releases one idle least-recently-used model; a critical warning releases every idle model.
+     */
+    fun trimMemory(level: Int) {
+        if (level < android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) return
+        val loadedBundles = synchronized(lock) { loaded.keys.toList() }
+        val idle = maintenanceLock.withLock {
+            loadedBundles.filter { (activeBundleUses[it] ?: 0) == 0 && it !in bundlesUnderMaintenance }
+        }
+        val targets = if (level >= android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL) {
+            idle
+        } else {
+            idle.take(1)
+        }
+        targets.forEach { releaseIfIdle(it) }
+    }
+
+    /** Marks an idle model unavailable before closing it, so a new request waits and reloads cleanly. */
+    private fun releaseIfIdle(bundle: String) {
+        maintenanceOperationLock.withLock {
+            val claimed = maintenanceLock.withLock {
+                if ((activeBundleUses[bundle] ?: 0) != 0 || !bundlesUnderMaintenance.add(bundle)) {
+                    false
+                } else true
+            }
+            if (!claimed) return
+            try {
+                val victim = synchronized(lock) { loaded.remove(bundle) }
+                victim?.let(::closeLoaded)
+            } finally {
+                maintenanceLock.withLock {
+                    bundlesUnderMaintenance.remove(bundle)
+                    maintenanceChanged.signalAll()
+                }
+            }
+        }
     }
 
     private fun closeLoaded(l: Loaded) {
