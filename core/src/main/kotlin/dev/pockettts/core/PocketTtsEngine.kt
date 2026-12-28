@@ -58,6 +58,9 @@ data class SynthesisParams(
         require(eosThreshold == null || eosThreshold.isFinite()) {
             "End-of-speech threshold must be finite when specified."
         }
+        require(noiseClamp == null || (noiseClamp.isFinite() && noiseClamp >= 0f)) {
+            "Noise clamp must be a finite, non-negative number when specified."
+        }
         require(framesAfterEos == null || framesAfterEos >= 0) {
             "Frames after end of speech cannot be negative."
         }

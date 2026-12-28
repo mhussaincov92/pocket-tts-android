@@ -517,16 +517,15 @@ class EngineManager(
      * releases one idle least-recently-used model; a critical warning releases every idle model.
      */
     fun trimMemory(level: Int) {
-        val callbacks = android.content.ComponentCallbacks2
         // UI_HIDDEN (20) only means the activity disappeared; it is not a memory-pressure signal.
         // Ignore that notification so the screen-reader service can keep its warmed model.
         val severity = when {
-            level == callbacks.TRIM_MEMORY_RUNNING_LOW -> 1
-            level == callbacks.TRIM_MEMORY_RUNNING_CRITICAL -> 2
-            level >= callbacks.TRIM_MEMORY_BACKGROUND -> 2
+            level == TRIM_MEMORY_RUNNING_LOW -> 1
+            level == TRIM_MEMORY_RUNNING_CRITICAL -> 2
+            level >= TRIM_MEMORY_BACKGROUND -> 2
             else -> return
         }
-        val requestedLevel = if (severity == 1) callbacks.TRIM_MEMORY_RUNNING_LOW else callbacks.TRIM_MEMORY_RUNNING_CRITICAL
+        val requestedLevel = if (severity == 1) TRIM_MEMORY_RUNNING_LOW else TRIM_MEMORY_RUNNING_CRITICAL
         maintenanceLock.withLock {
             pendingMemoryTrimLevel = maxOf(pendingMemoryTrimLevel, requestedLevel)
         }
@@ -541,7 +540,7 @@ class EngineManager(
         val idle = maintenanceLock.withLock {
             loadedBundles.filter { (activeBundleUses[it] ?: 0) == 0 && it !in bundlesUnderMaintenance }
         }
-        val targets = if (level >= android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL) {
+        val targets = if (level >= TRIM_MEMORY_RUNNING_CRITICAL) {
             idle
         } else {
             idle.take(1)
@@ -645,5 +644,9 @@ class EngineManager(
         private const val TAG = "EngineManager"
         private const val MAX_VOICES = 3
         private const val MAX_ENGINES = 2
+        // Android ComponentCallbacks2 memory-trim levels.
+        private const val TRIM_MEMORY_RUNNING_LOW = 10
+        private const val TRIM_MEMORY_RUNNING_CRITICAL = 15
+        private const val TRIM_MEMORY_BACKGROUND = 40
     }
 }
