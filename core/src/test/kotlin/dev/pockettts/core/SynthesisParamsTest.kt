@@ -86,6 +86,27 @@ class SynthesisParamsTest {
     }
 
     @Test
+    fun twentySecondVoicePromptReducesChunkSizeWhenTheCacheCannotFitTheDefaultChunk() {
+        // 251 positions include a 250-frame (20-second) reference plus its BOS frame.
+        assertEquals(45, maxTokensForVoiceCache(50, 251, 512, 12.5))
+    }
+
+    @Test
+    fun largerTwentySecondCacheKeepsTheNormalFiftyTokenChunk() {
+        assertEquals(50, maxTokensForVoiceCache(50, 251, 537, 12.5))
+    }
+
+    @Test
+    fun normalSixteenSecondVoiceKeepsTheNormalChunkSize() {
+        assertEquals(50, maxTokensForVoiceCache(50, 201, 512, 12.5))
+    }
+
+    @Test
+    fun impossibleVoicePromptIsReportedWithoutAnInvalidNegativeChunkSize() {
+        assertEquals(0, maxTokensForVoiceCache(50, 510, 512, 12.5))
+    }
+
+    @Test
     fun bundleAcceptsMaximumPositiveIntegerAsItsDefault() {
         val config = BundleConfig.parse(
             """{"bundle_name":"fixture","lsd_steps":9223372036854775807}""",
