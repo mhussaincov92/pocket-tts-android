@@ -472,6 +472,7 @@ class EngineManager(
     }
 
     /** Starts a job, cancelling whatever was speaking before. */
+    @Synchronized
     fun newJob(): PocketTtsEngine.CancelToken {
         val t = PocketTtsEngine.CancelToken()
         current?.cancel()
@@ -479,6 +480,7 @@ class EngineManager(
         return t
     }
 
+    @Synchronized
     fun cancelCurrent() { current?.cancel() }
 
     fun synthesize(
@@ -505,7 +507,7 @@ class EngineManager(
         if (bundle == null) {
             // Establish a process-wide barrier first, so a warm-up or new utterance cannot start
             // on a model that was missed by a snapshot of the loaded-model map.
-            current?.cancel()
+            cancelCurrent()
             maintenanceOperationLock.withLock {
                 var claimed = false
                 try {

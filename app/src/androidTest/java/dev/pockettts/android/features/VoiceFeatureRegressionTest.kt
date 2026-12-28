@@ -19,10 +19,14 @@ import dev.pockettts.android.data.VoiceEncodingMemoryPolicy
 import dev.pockettts.android.audio.StreamingWavWriter
 import dev.pockettts.android.engine.EngineManager
 import dev.pockettts.android.tts.SynthesisCallbackCompletion
+import dev.pockettts.android.tts.SynthesisOutputException
+import dev.pockettts.android.tts.SynthesisStopGate
+import dev.pockettts.android.tts.deliverSynthesisBytes
 import dev.pockettts.android.tts.systemSynthesisParams
 import dev.pockettts.android.ui.SpeakUi
 import dev.pockettts.android.ui.SpeakViewModel
 import dev.pockettts.core.Audio
+import dev.pockettts.core.PocketTtsEngine
 import dev.pockettts.core.VoicePrompt
 import dev.pockettts.core.Wav
 import kotlinx.coroutines.CoroutineScope
@@ -40,6 +44,10 @@ import org.junit.runner.RunWith
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.util.Collections
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import java.util.zip.ZipEntry
 import java.util.zip.ZipInputStream
 import java.util.zip.ZipOutputStream
@@ -361,6 +369,84 @@ class VoiceFeatureRegressionTest {
         completion.finish()
 
         assertEquals(listOf("done"), callback.events)
+    }
+
+    @Test
+    fun systemTtsStopBetweenRequestAndTokenPublicationCancelsTheNewJob() {
+        val gate = SynthesisStopGate()
+        val requestGeneration = gate.snapshot()
+
+        // Reproduce onStop() landing after the request starts but before its token is published.
+        gate.stop(null)
+        val token = PocketTtsEngine.CancelToken()
+        gate.cancelIfStoppedSince(requestGeneration, token)
+
+        assertTrue(token.isCancelled)
+    }
+
+    @Test
+    fun systemTtsAudioDeliverySplitsPacketsToFrameworkBufferLimit() {
+        val callback = RecordingTtsCallback()
+        val token = PocketTtsEngine.CancelToken()
+
+        deliverSynthesisBytes(callback, token, ByteArray(10), maxBufferSize = 4)
+
+        assertEquals(listOf("audio:4", "audio:4", "audio:2"), callback.events)
+        assertFalse(token.isCancelled)
+    }
+
+    @Test
+    fun systemTtsAudioDeliveryTreatsFrameworkStopAsCancellation() {
+        val callback = RecordingTtsCallback(audioResult = TextToSpeech.STOPPED)
+        val token = PocketTtsEngine.CancelToken()
+
+        deliverSynthesisBytes(callback, token, ByteArray(10), maxBufferSize = 4)
+
+        assertEquals(listOf("audio:4"), callback.events)
+        assertTrue(token.isCancelled)
+    }
+
+    @Test
+    fun systemTtsAudioDeliveryReportsOutputErrorsWithoutCallingThemStops() {
+        val callback = RecordingTtsCallback(audioResult = TextToSpeech.ERROR)
+        val token = PocketTtsEngine.CancelToken()
+
+        val failure = runCatching {
+            deliverSynthesisBytes(callback, token, ByteArray(10), maxBufferSize = 4)
+        }.exceptionOrNull()
+
+        assertTrue(failure is SynthesisOutputException)
+        assertFalse(token.isCancelled)
+        assertEquals(listOf("audio:4"), callback.events)
+    }
+
+    @Test
+    fun concurrentEngineJobsLeaveOnlyTheMostRecentJobActive() {
+        val manager = engineManager()
+        val workerCount = 24
+        val ready = CountDownLatch(workerCount)
+        val start = CountDownLatch(1)
+        val jobs = Collections.synchronizedList(mutableListOf<PocketTtsEngine.CancelToken>())
+        val executor = Executors.newFixedThreadPool(workerCount)
+        try {
+            val futures = (0 until workerCount).map {
+                executor.submit {
+                    ready.countDown()
+                    check(start.await(5, TimeUnit.SECONDS)) { "Timed out waiting to start concurrent jobs." }
+                    jobs.add(manager.newJob())
+                }
+            }
+            assertTrue("All job workers should be ready", ready.await(5, TimeUnit.SECONDS))
+            start.countDown()
+            futures.forEach { it.get(10, TimeUnit.SECONDS) }
+
+            assertEquals(1, jobs.count { !it.isCancelled })
+            manager.cancelCurrent()
+            assertTrue(jobs.all { it.isCancelled })
+        } finally {
+            executor.shutdownNow()
+            executor.awaitTermination(5, TimeUnit.SECONDS)
+        }
     }
 
     @Test
@@ -948,7 +1034,9 @@ class VoiceFeatureRegressionTest {
     }
 }
 
-private class RecordingTtsCallback : SynthesisCallback {
+private class RecordingTtsCallback(
+    private val audioResult: Int = TextToSpeech.SUCCESS,
+) : SynthesisCallback {
     val events = mutableListOf<String>()
 
     override fun start(sampleRateInHz: Int, audioFormat: Int, channelCount: Int): Int {
@@ -958,7 +1046,7 @@ private class RecordingTtsCallback : SynthesisCallback {
 
     override fun audioAvailable(buffer: ByteArray, offset: Int, length: Int): Int {
         events += "audio:$length"
-        return TextToSpeech.SUCCESS
+        return audioResult
     }
 
     override fun done(): Int {
