@@ -34,12 +34,12 @@ An unofficial, fully on-device Android port of [Kyutai's Pocket TTS](https://git
     * **Conditioning**: each model has its own maximum encoder duration (1–60 seconds; 16 seconds by default), converted using that model's actual frame rate and rounded up to a complete frame. When the selected recording is longer than the current model limit, the clone dialog offers an accessible **Use all N seconds for cloning** action. It explains that increasing the limit may take longer and use more memory, then stops speech using that model, clears derived embedding caches and applies the new setting. You can also change the limit under Voice preparation and conditioning settings. Cache reuse checks the source audio, encoder and saved tensor identity.
     * **Longer-reference handling**: the encoder reports the actual duration it receives. The clone encoder is loaded on its own while a voice is created; the full text-generation, transformer and decoder sessions are released first to reduce peak memory. The transformer cache is sized for the selected conditioning duration, up to the model export's native limit. If that cache is still tight, Pocket TTS reduces the text chunk size enough to leave room for the voice and generated audio rather than silently cutting the utterance short. If the encoder reports a memory-allocation failure, the app retries with progressively shorter samples (45, 30, 20, 15, 10, then 5 seconds where applicable). The review screen announces the actual shorter duration and keeps the complete selected original recording so it can be reprocessed later.
     * **Processing limits**: noise reduction is a simple gate, not studio denoising, and can soften quiet syllables. Enhancement is a gentle high-pass filter and compressor, not AI voice restoration, and may change vocal tone. Original skips optional cleanup but still converts audio to the mono 24 kHz format required by the model.
-    * **Kyutai library**: clone the public source clip of a built-in voice, which gives you an
-      editable copy.
-    * **Remix**: a voice reads a reference text with extra sampling variation. The result is
-      tape-shifted in pitch and formants, then re-cloned. This makes a new, different speaker.
-    * **Blend** (experimental): two voices read the same text, and their speaker embeddings are
-      aligned and interpolated.
+    * **Kyutai library**: clone the public source clip of a built-in voice to create an editable
+      custom voice.
+    * New voice creation stays focused on recording a person's voice, importing a recording, or
+      making an editable copy of a Kyutai reference. Experimental Blend and Remix creation have
+      been removed; previously saved Blend and Remix voices remain usable and their backups remain
+      importable.
     * Star a voice to make it the system default for that language.
     * Hide built-in preset voices from the app and Android's advertised TTS voice list; the engine keeps an internal fallback.
     * Export a **Pocket Voice backup** and import it later. Version-3 backups retain the decoded source recording and processed reference when available, plus voice details, model-specific speaker-embedding files and verified cache-identity metadata. Version-1 and version-2 backups remain importable; older cached embeddings without identity metadata are rebuilt safely on first use. Imported media is decoded to mono audio by Android before the app processes it. Older saved voices and legacy backups only have the processed reference, so they are not labelled as having an untouched source recording.

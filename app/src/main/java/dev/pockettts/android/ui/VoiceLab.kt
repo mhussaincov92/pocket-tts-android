@@ -9,7 +9,6 @@ import dev.pockettts.android.data.VoiceConditioningInfo
 import dev.pockettts.android.data.VoiceEncodingMemoryPolicy
 import dev.pockettts.android.data.VoiceOrigin
 import dev.pockettts.core.Audio
-import dev.pockettts.core.AudioOps
 import dev.pockettts.core.PocketTtsEngine
 import dev.pockettts.core.SynthesisParams
 import dev.pockettts.core.VoicePrompt
@@ -138,61 +137,6 @@ class VoiceLab(private val app: PocketApp) {
         return clone(bundle, Wav.read(f), VoiceOrigin.LIBRARY, "from ${v.label}", token = token)
     }
 
-    /** Has a voice read the reference text (a few seconds of varied speech). */
-    fun render(bundle: String, voiceId: String, temperature: Float, seed: Long, token: PocketTtsEngine.CancelToken): Audio {
-        val parts = ArrayList<FloatArray>()
-        engines.synthesize(bundle, voiceId, Catalog.referenceText(bundle), SynthesisParams(temperature = temperature, seed = seed, playbackRate = OFFLINE), token) { parts.add(it) }
-        return Audio(AudioOps.concat(parts), 24000)
-    }
-
-    /**
-     * Remix: the base voice reads a reference text with extra sampling variation, the result is
-     * "tape" pitch-shifted (which also moves formants: a smaller or larger speaker), then cloned.
-     */
-    fun remix(bundle: String, baseVoice: String, semitones: Float, variation: Float, seed: Long, token: PocketTtsEngine.CancelToken): VoiceDraft {
-        val spoken = render(bundle, baseVoice, variation, seed, token)
-        check(!token.isCancelled) { "Cancelled" }
-        val shifted = Audio(AudioOps.tapeShift(spoken.samples, 24000, semitones), 24000)
-        val name = app.voices.displayName(baseVoice)
-        return clone(bundle, shifted, VoiceOrigin.REMIX, "from $name, ${"%+.1f".format(semitones)} st", token = token).let {
-            VoiceDraft(
-                it.bundle, it.originalRecording, it.reference, it.embedding, VoiceOrigin.REMIX, it.note,
-                it.processingOptions, it.conditioningInfo,
-            )
-        }
-    }
-
-    /**
-     * Blend: both voices read the same text, their embeddings are aligned frame by frame and
-     * interpolated. The blended voice then reads the text once more; that clip becomes the new
-     * voice's reference so it can be re-cloned by other language models.
-     */
-    fun blend(bundle: String, a: String, b: String, weightOfB: Float, seed: Long, token: PocketTtsEngine.CancelToken): VoiceDraft =
-        engines.withBundleUse(bundle, token) {
-        val eng = engines.engine(bundle)
-        val ea = eng.encodeVoice(render(bundle, a, 0.3f, seed, token))
-        check(!token.isCancelled) { "Cancelled" }
-        val eb = eng.encodeVoice(render(bundle, b, 0.3f, seed, token))
-        check(!token.isCancelled) { "Cancelled" }
-        val mixed = VoicePrompt.Embedding.blend(ea, eb, weightOfB)
-        val spoken = engines.conditionTransient(bundle, mixed).use { cv ->
-            val parts = ArrayList<FloatArray>()
-            eng.synthesize(Catalog.referenceText(bundle), cv, SynthesisParams(seed = seed, playbackRate = OFFLINE), token, onAudio = { parts.add(it) })
-            Audio(AudioOps.concat(parts), 24000)
-        }
-        val note = "${app.voices.displayName(a)} ${(100 - weightOfB * 100).toInt()}% + ${app.voices.displayName(b)} ${(weightOfB * 100).toInt()}%"
-        val maxSamples = minOf(spoken.samples.size, spoken.sampleRate * 20)
-        val original = if (maxSamples == spoken.samples.size) spoken else Audio(spoken.samples.copyOf(maxSamples), spoken.sampleRate)
-        val options = app.voiceSettings.referenceProcessingOptions()
-        val processed = app.voices.prepareReference(original, options)
-        val info = VoiceConditioningInfo(
-            bundle, mixed.frames / eng.config.frameRate, mixed.frames,
-            eng.config.frameRate, eng.options.maxVoiceFrames,
-            app.conditioning.encoderFingerprint(bundle, eng),
-        )
-        VoiceDraft(bundle, original, processed.audio, mixed, VoiceOrigin.BLEND, note, options, info)
-    }
-
     /** Speaks [text] with a draft voice, streaming to the speaker. */
     fun preview(draft: VoiceDraft, text: String, token: PocketTtsEngine.CancelToken) =
         engines.withBundleUse(draft.bundle, token) {
@@ -217,11 +161,6 @@ class VoiceLab(private val app: PocketApp) {
         } finally {
             p.stop()
         }
-    }
-
-    private companion object {
-        /** Rendering to a buffer, not a speaker: let the decoder use its largest batches. */
-        const val OFFLINE = 0.1f
     }
 
     fun save(draft: VoiceDraft, name: String, consent: Boolean): String =

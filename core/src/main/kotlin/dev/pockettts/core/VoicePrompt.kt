@@ -1,8 +1,6 @@
 package dev.pockettts.core
 
 import java.io.File
-import kotlin.math.max
-import kotlin.math.min
 
 /** What a voice is conditioned on. */
 sealed class VoicePrompt {
@@ -21,20 +19,6 @@ sealed class VoicePrompt {
         fun truncated(maxFrames: Int): Embedding =
             if (frames <= maxFrames) this else Embedding(maxFrames, dim, data.copyOf(maxFrames * dim))
 
-        /** Linear time-stretch of the frame sequence to [newFrames] frames. */
-        fun resampledTo(newFrames: Int): Embedding {
-            if (newFrames == frames) return this
-            val out = FloatArray(newFrames * dim)
-            for (i in 0 until newFrames) {
-                val src = if (newFrames == 1) 0.0 else i.toDouble() * (frames - 1) / (newFrames - 1)
-                val a = src.toInt().coerceIn(0, frames - 1)
-                val b = min(a + 1, frames - 1)
-                val w = (src - a).toFloat()
-                for (d in 0 until dim) out[i * dim + d] = data[a * dim + d] * (1 - w) + data[b * dim + d] * w
-            }
-            return Embedding(newFrames, dim, out)
-        }
-
         companion object {
             const val KEY = "speaker_embedding"
 
@@ -45,20 +29,7 @@ sealed class VoicePrompt {
                 return Embedding(frames, dim, t.floats())
             }
 
-            /**
-             * Frame-wise interpolation of two embeddings (experimental "voice blending"). Both are
-             * stretched to a common length first; works best when both prompts say the same text.
-             */
-            fun blend(a: Embedding, b: Embedding, weightOfB: Float): Embedding {
-                require(a.dim == b.dim) { "Embedding dims differ" }
-                val n = max(a.frames, b.frames)
-                val ra = a.resampledTo(n)
-                val rb = b.resampledTo(n)
-                val w = weightOfB.coerceIn(0f, 1f)
-                return Embedding(n, a.dim, FloatArray(n * a.dim) { ra.data[it] * (1 - w) + rb.data[it] * w })
-            }
-        }
-    }
+ }
 
     /**
      * A precomputed transformer state ("model state" safetensors, as exported by

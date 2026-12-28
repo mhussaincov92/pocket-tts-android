@@ -132,16 +132,6 @@ object AudioOps {
         return out
     }
 
-    /**
-     * Shifts pitch (and formants, and tempo) by [semitones] by resampling, like playing a tape
-     * faster or slower. On a voice prompt this makes the cloned speaker sound smaller or larger.
-     */
-    fun tapeShift(input: FloatArray, sampleRate: Int, semitones: Float): FloatArray {
-        if (abs(semitones) < 0.01f) return input.copyOf()
-        val factor = 2.0.pow(semitones / 12.0)
-        return resample(input, sampleRate, (sampleRate / factor).roundToInt())
-    }
-
     /** Trims leading/trailing silence below [thresholdDb] (relative to full scale). */
     fun trimSilence(input: FloatArray, sampleRate: Int, thresholdDb: Float = -45f, padMs: Int = 120): FloatArray {
         val thr = 10f.pow(thresholdDb / 20f)

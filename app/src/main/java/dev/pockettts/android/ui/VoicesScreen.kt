@@ -15,7 +15,6 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Blender
 import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
@@ -28,7 +27,6 @@ import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.StarBorder
 import androidx.compose.material.icons.filled.Stop
-import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -81,8 +79,6 @@ enum class CreateMode(val title: String, val icon: ImageVector, val blurb: Strin
     RECORD("Record", Icons.Default.Mic, "Clone from 1–60 seconds of your microphone"),
     IMPORT("Import file", Icons.Default.FileOpen, "Clone from an audio file"),
     LIBRARY("Kyutai library", Icons.Default.LibraryMusic, "Editable copy of a built-in voice"),
-    REMIX("Remix", Icons.Default.Tune, "Shift pitch & character of a voice"),
-    BLEND("Blend", Icons.Default.Blender, "Mix two voices together"),
 }
 
 @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
@@ -400,7 +396,7 @@ fun VoicesScreen(app: PocketApp, openModels: () -> Unit) {
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 SectionTitle("Your voices")
-                if (custom.isEmpty()) Text("None yet — record, import, remix or blend one above.", style = MaterialTheme.typography.bodyMedium)
+                if (custom.isEmpty()) Text("None yet — record, import an audio file, or clone a Kyutai voice above.", style = MaterialTheme.typography.bodyMedium)
             } else {
                 Text(
                     if (showBuiltins) "This model has no voice encoder, so it can only use its preset voices. The star marks the voice Android uses."

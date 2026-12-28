@@ -130,6 +130,22 @@ class VoiceFeatureRegressionTest {
     }
 
     @Test
+    fun legacyBlendAndRemixVoiceOriginsRemainImportableFromBackups() {
+        listOf(VoiceOrigin.REMIX, VoiceOrigin.BLEND).forEach { origin ->
+            val sourceId = voices.createCustom(
+                name = "Legacy ${origin.name.lowercase()} voice",
+                origin = origin,
+                note = "Previously saved voice",
+                reference = syntheticAudio(1.0),
+                consent = true,
+            )
+            val importedId = voices.importCustom(ByteArrayInputStream(export(sourceId)))
+            assertEquals(origin, voices.customMeta(importedId)!!.origin)
+            assertTrue(voices.referenceFile(importedId).isFile)
+        }
+    }
+
+    @Test
     fun exportedArchiveMarksWhenOriginalRecordingIsUnavailable() {
         val id = createVoice()
         val archive = export(id)

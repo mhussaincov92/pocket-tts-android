@@ -22,7 +22,15 @@ import java.util.zip.ZipOutputStream
 
 /** How a custom voice came to be. */
 @Serializable
-enum class VoiceOrigin { RECORDED, IMPORTED, LIBRARY, REMIX, BLEND }
+enum class VoiceOrigin {
+    RECORDED,
+    IMPORTED,
+    LIBRARY,
+    // Retained for existing saved voices and backups; new Remix creation is no longer offered.
+    REMIX,
+    // Retained for existing saved voices and backups; new Blend creation is no longer offered.
+    BLEND,
+}
 
 /** A voice as listed in the UI and exposed to Android. */
 data class VoiceConditioningInfo(

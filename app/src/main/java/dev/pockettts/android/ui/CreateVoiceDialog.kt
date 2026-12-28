@@ -223,7 +223,7 @@ fun CreateVoiceDialog(app: PocketApp, bundle: String, mode: CreateMode, onDismis
                                 Button(onClick = { picker.launch("audio/*") }, enabled = consent && working == null) { Text("Choose audio file") }
                             }
                             CreateMode.LIBRARY -> {
-                                Text("These are the public recordings Kyutai's built-in voices were made from. Cloning one gives an editable copy you can remix, blend, and use with any language model.")
+                                Text("These are the public recordings Kyutai's built-in voices were made from. Cloning one gives you an editable custom voice that you can rename, preview, back up, and use with any language model.")
                                 Catalog.kyutaiVoices.filter { it.origin != null }.forEach { v ->
                                     ListItem(
                                         headlineContent = { Text(v.label) },
@@ -234,12 +234,7 @@ fun CreateVoiceDialog(app: PocketApp, bundle: String, mode: CreateMode, onDismis
                                     )
                                 }
                             }
-                            CreateMode.REMIX -> RemixPane(app, bundle, enabled = working == null) { base, st, variation, seed ->
-                                run("Rendering and re-cloning…") { t -> lab.remix(bundle, base, st, variation, seed, t) }
-                            }
-                            CreateMode.BLEND -> BlendPane(app, bundle, enabled = working == null) { a, b, w, seed ->
-                                run("Blending voices…") { t -> lab.blend(bundle, a, b, w, seed, t) }
-                            }
+
                         }
                     } else {
                         ReviewPane(app, lab, d, consent, onRetry = { draft = null }, onSaved = onDismiss)
@@ -308,46 +303,9 @@ private fun RecordPane(enabled: Boolean, maxSeconds: Int, onDone: (Audio) -> Uni
 }
 
 @Composable
-private fun RemixPane(app: PocketApp, bundle: String, enabled: Boolean, onGo: (String, Float, Float, Long) -> Unit) {
-    val voices = remember { app.voices.voicesFor(bundle, includeBuiltins = app.prefs.showBuiltinVoices) }
-    var base by remember { mutableStateOf(voices.firstOrNull()?.id) }
-    var semis by remember { mutableFloatStateOf(-3f) }
-    var variation by remember { mutableFloatStateOf(0.7f) }
-    var seed by remember { mutableStateOf((0L..99999L).random()) }
-    if (voices.isEmpty()) Text("No voices are available. Create a custom voice first or enable built-in voices in Settings.")
-    Picker("Start from", voices, voices.firstOrNull { it.id == base }, { it.name }, { base = it.id })
-    LabeledSlider("Pitch & size", semis, -8f..8f, { "%+.1f semitones".format(it) }, { semis = (it * 2).roundToInt() / 2f },
-        help = "Negative: deeper, larger-sounding speaker. Positive: higher, smaller.")
-    LabeledSlider("Variation", variation, 0.2f..1.3f, { "%.2f".format(it) }, { variation = it },
-        help = "Sampling temperature used while rendering the voice; higher drifts further from the original.")
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Button(onClick = { base?.let { onGo(it, semis, variation, seed) } }, enabled = enabled && base != null) { Text("Create remix") }
-        OutlinedButton(onClick = { seed = (0L..99999L).random() }) { Text("New seed ($seed)") }
-    }
-}
-
-@Composable
-private fun BlendPane(app: PocketApp, bundle: String, enabled: Boolean, onGo: (String, String, Float, Long) -> Unit) {
-    val voices = remember { app.voices.voicesFor(bundle, includeBuiltins = app.prefs.showBuiltinVoices) }
-    var a by remember { mutableStateOf(voices.getOrNull(0)?.id) }
-    var b by remember { mutableStateOf(voices.getOrNull(1)?.id) }
-    var w by remember { mutableFloatStateOf(0.5f) }
-    Text("Experimental: both voices read the same text, then their speaker embeddings are interpolated frame by frame.")
-    if (voices.size < 2) Text(
-        if (voices.isEmpty()) "No voices are available. Create a custom voice first or enable built-in voices in Settings."
-        else "You need at least two voices. Add another custom voice or enable built-in voices in Settings.",
-        color = MaterialTheme.colorScheme.error,
-    )
-    Picker("Voice A", voices, voices.firstOrNull { it.id == a }, { it.name }, { a = it.id })
-    Picker("Voice B", voices, voices.firstOrNull { it.id == b }, { it.name }, { b = it.id })
-    LabeledSlider("Mix", w, 0f..1f, { "${(100 - it * 100).roundToInt()}% A · ${(it * 100).roundToInt()}% B" }, { w = it })
-    Button(onClick = { onGo(a!!, b!!, w, 1234L) }, enabled = enabled && a != null && b != null && a != b) { Text("Blend") }
-}
-
-@Composable
 private fun ReviewPane(app: PocketApp, lab: VoiceLab, draft: VoiceDraft, consent: Boolean, onRetry: () -> Unit, onSaved: () -> Unit) {
     val scope = rememberCoroutineScope()
-    var name by remember { mutableStateOf(draft.note.substringBefore(',').removePrefix("from ").ifBlank { "My voice" }.let { if (draft.origin == VoiceOrigin.REMIX) "$it remix" else it }) }
+    var name by remember { mutableStateOf(draft.note.substringBefore(',').removePrefix("from ").ifBlank { "My voice" }) }
     var text by remember { mutableStateOf(Catalog.sampleText(draft.bundle)) }
     var token by remember { mutableStateOf<PocketTtsEngine.CancelToken?>(null) }
     var speaking by remember { mutableStateOf(false) }
@@ -362,21 +320,6 @@ private fun ReviewPane(app: PocketApp, lab: VoiceLab, draft: VoiceDraft, consent
                 modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
             )
         }
-        if (draft.origin == VoiceOrigin.BLEND) {
-            Text(
-                "Blended speaker representation for model %s: %d frames at %.2f frames per second. The generated source clip is %.1f seconds and the prepared reference is %.1f seconds. Conditioning limit: %d frames. %s"
-                    .format(
-                        draft.conditioningInfo.bundle,
-                        draft.conditioningInfo.embeddingFrames,
-                        draft.conditioningInfo.frameRate,
-                        draft.originalRecording.durationSec,
-                        draft.reference.durationSec,
-                        draft.conditioningInfo.conditioningLimitFrames,
-                        draft.note,
-                    ),
-                style = MaterialTheme.typography.bodySmall,
-            )
-        } else {
             Text(
                 "Model %s: %d embedding frames from %.1f seconds actually sent to the encoder. The source recording is %.1f seconds and the prepared reference is %.1f seconds. Conditioning limit: %d frames. %s"
                     .format(
@@ -390,7 +333,6 @@ private fun ReviewPane(app: PocketApp, lab: VoiceLab, draft: VoiceDraft, consent
                     ),
                 style = MaterialTheme.typography.bodySmall,
             )
-        }
         Text(
             "The original recording is kept unchanged after Android decodes it. The prepared reference is the cleaned copy used by the voice model. The encoder may use less than the full prepared reference when its conditioning limit is lower.",
             style = MaterialTheme.typography.bodySmall,

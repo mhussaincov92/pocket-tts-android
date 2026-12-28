@@ -2,8 +2,6 @@ package dev.pockettts.android.features
 
 import android.content.Context
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.ui.test.assertDoesNotExist
-import androidx.compose.ui.test.assertExists
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.isToggleable
 import androidx.compose.ui.test.onNodeWithText
@@ -63,6 +61,14 @@ class VoiceFeatureUiRegressionTest {
         FileRoots.clear(context)
         context.getSharedPreferences("pocket_tts", Context.MODE_PRIVATE)
             .edit().clear().commit()
+    }
+
+    @Test
+    fun creationOptionsStayFocusedOnRecordingImportAndLibraryVoices() {
+        assertEquals(
+            listOf(CreateMode.RECORD, CreateMode.IMPORT, CreateMode.LIBRARY),
+            CreateMode.entries,
+        )
     }
 
     @Test
