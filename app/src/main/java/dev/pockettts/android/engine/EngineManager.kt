@@ -76,6 +76,7 @@ class EngineManager(
     private val bundlesUnderMaintenance = HashSet<String>()
     /** Blocks new model work while all loaded/active model sessions are being released. */
     private var allBundlesUnderMaintenance = false
+    @Volatile private var pendingMemoryTrimLevel = 0
     /** Tracks nested maintenance calls so a settings update can safely call release(bundle). */
     private val bundleMaintenanceDepth = ThreadLocal.withInitial { HashMap<String, Int>() }
 
@@ -161,6 +162,7 @@ class EngineManager(
         if (becameIdle) {
             evictIdleVoices(bundle)
             evictIdleModels()
+            applyPendingMemoryTrim()
         }
     }
 
@@ -206,6 +208,7 @@ class EngineManager(
         if (becameIdle) {
             evictIdleVoices(bundle)
             evictIdleModels()
+            applyPendingMemoryTrim()
         }
     }
 
@@ -492,7 +495,24 @@ class EngineManager(
      * releases one idle least-recently-used model; a critical warning releases every idle model.
      */
     fun trimMemory(level: Int) {
-        if (level < android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) return
+        val callbacks = android.content.ComponentCallbacks2
+        // UI_HIDDEN (20) only means the activity disappeared; it is not a memory-pressure signal.
+        // Ignore that notification so the screen-reader service can keep its warmed model.
+        val severity = when {
+            level == callbacks.TRIM_MEMORY_RUNNING_LOW -> 1
+            level == callbacks.TRIM_MEMORY_RUNNING_CRITICAL -> 2
+            level >= callbacks.TRIM_MEMORY_BACKGROUND -> 2
+            else -> return
+        }
+        val requestedLevel = if (severity == 1) callbacks.TRIM_MEMORY_RUNNING_LOW else callbacks.TRIM_MEMORY_RUNNING_CRITICAL
+        pendingMemoryTrimLevel = maxOf(pendingMemoryTrimLevel, requestedLevel)
+        applyPendingMemoryTrim()
+    }
+
+    /** Retries a deferred trim when a previously busy model becomes idle. */
+    private fun applyPendingMemoryTrim() {
+        val level = pendingMemoryTrimLevel
+        if (level == 0) return
         val loadedBundles = synchronized(lock) { loaded.keys.toList() }
         val idle = maintenanceLock.withLock {
             loadedBundles.filter { (activeBundleUses[it] ?: 0) == 0 && it !in bundlesUnderMaintenance }
@@ -503,6 +523,10 @@ class EngineManager(
             idle.take(1)
         }
         targets.forEach { releaseIfIdle(it) }
+        val hasActiveModels = maintenanceLock.withLock {
+            activeBundleUses.values.any { it > 0 } || bundlesUnderMaintenance.isNotEmpty()
+        }
+        if (!hasActiveModels) pendingMemoryTrimLevel = 0
     }
 
     /** Marks an idle model unavailable before closing it, so a new request waits and reloads cleanly. */
