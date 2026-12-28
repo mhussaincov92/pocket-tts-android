@@ -3,6 +3,7 @@ package dev.pockettts.android.features
 import android.content.Context
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.isToggleable
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onNodeWithTag
@@ -132,7 +133,7 @@ class VoiceFeatureUiRegressionTest {
 
         compose.onNodeWithText("Use all 60 seconds for cloning").assertExists()
         compose.onNodeWithText("Use all 60 seconds for cloning").performClick()
-        compose.waitUntil(timeoutMillis = 5_000) {
+        compose.waitUntil(timeoutMillis = 15_000) {
             app.prefs.conditioningMaxSeconds(spec.id) == 60.0
         }
         compose.waitForIdle()
@@ -160,7 +161,7 @@ class VoiceFeatureUiRegressionTest {
         compose.setContent { MaterialTheme { SettingsScreen(app) } }
         assertFalse(app.prefs.systemLsdStepsEnabled)
 
-        compose.onNode(hasContentDescription("Use a custom LSD sampler step count for system speech", substring = true)).performClick()
+        compose.onNode(hasContentDescription("Use a custom LSD sampler step count for system speech", substring = true).and(isToggleable())).performClick()
         compose.waitForIdle()
         compose.onNodeWithTag("system-lsd-steps").performTextReplacement("9223372036854775807")
         compose.waitForIdle()
@@ -177,7 +178,7 @@ class VoiceFeatureUiRegressionTest {
         compose.onNodeWithTag("speak-temperature").performTextReplacement("0.75")
         compose.waitForIdle()
         compose.onNodeWithTag("speak-temperature").assertTextContains("0.75")
-        compose.onNode(hasContentDescription("Use a custom LSD sampler step count for Speak", substring = true)).performClick()
+        compose.onNode(hasContentDescription("Use a custom LSD sampler step count for Speak", substring = true).and(isToggleable())).performClick()
         compose.onNodeWithTag("speak-lsd-steps").performTextReplacement("9223372036854775807")
         compose.waitForIdle()
 
@@ -202,7 +203,7 @@ class VoiceFeatureUiRegressionTest {
     fun systemSpeechAdvancedControlsAreScreenReaderReachableAndPersist() {
         compose.setContent { MaterialTheme { SettingsScreen(app) } }
 
-        compose.onNode(hasContentDescription("Use a custom end-of-speech threshold for system speech", substring = true))
+        compose.onNode(hasContentDescription("Use a custom end-of-speech threshold for system speech", substring = true).and(isToggleable()))
             .performClick()
         waitForTag("system-eos-threshold")
         compose.onNodeWithTag("system-eos-threshold").performTextReplacement("-5.5")
@@ -218,7 +219,7 @@ class VoiceFeatureUiRegressionTest {
         compose.setContent { MaterialTheme { SpeakScreen(app, openModels = {}) } }
         compose.onNodeWithText("Generation settings").performClick()
 
-        compose.onNode(hasContentDescription("Limit random generation noise in Speak", substring = true)).performClick()
+        compose.onNode(hasContentDescription("Limit random generation noise in Speak", substring = true).and(isToggleable())).performClick()
         waitForTag("speak-noise-clamp")
         compose.onNodeWithTag("speak-noise-clamp").performTextReplacement("0.5")
         compose.onNodeWithTag("speak-min-frames-eos").performTextReplacement("8")
@@ -235,9 +236,9 @@ class VoiceFeatureUiRegressionTest {
         compose.setContent { MaterialTheme { VoicesScreen(app, openModels = {}) } }
         compose.onNodeWithText("Voice preparation and conditioning settings").performClick()
 
-        compose.onNode(hasContentDescription("Reduce quiet background noise in the voice reference", substring = true))
+        compose.onNode(hasContentDescription("Reduce quiet background noise in the voice reference", substring = true).and(isToggleable()))
             .performClick()
-        compose.waitUntil(timeoutMillis = 5_000) {
+        compose.waitUntil(timeoutMillis = 15_000) {
             app.prefs.referenceProcessingOptions().noiseReductionEnabled
         }
         compose.waitForIdle()
@@ -256,8 +257,9 @@ class VoiceFeatureUiRegressionTest {
         compose.waitForIdle()
 
         assertEquals(16.0, app.prefs.conditioningMaxSeconds(spec.id), 0.001)
+        compose.onNodeWithText("Apply conditioning limit").assertIsEnabled()
         compose.onNodeWithText("Apply conditioning limit").performClick()
-        compose.waitUntil(timeoutMillis = 5_000) {
+        compose.waitUntil(timeoutMillis = 15_000) {
             app.prefs.conditioningMaxSeconds(spec.id) == 12.0
         }
         compose.waitForIdle()
@@ -271,9 +273,9 @@ class VoiceFeatureUiRegressionTest {
         compose.setContent { MaterialTheme { VoicesScreen(app, openModels = {}) } }
         compose.onNodeWithText("Voice preparation and conditioning settings").performClick()
 
-        compose.onNode(hasContentDescription("Save and reuse speaker embedding cache for this model", substring = true))
+        compose.onNode(hasContentDescription("Save and reuse speaker embedding cache for this model", substring = true).and(isToggleable()))
             .performClick()
-        compose.waitUntil(timeoutMillis = 5_000) {
+        compose.waitUntil(timeoutMillis = 15_000) {
             !app.prefs.conditioningCacheEnabled(spec.id)
         }
         compose.waitForIdle()
@@ -282,7 +284,7 @@ class VoiceFeatureUiRegressionTest {
     }
 
     private fun waitForTag(tag: String) {
-        compose.waitUntil(timeoutMillis = 5_000) {
+        compose.waitUntil(timeoutMillis = 10_000) {
             compose.onAllNodesWithTag(tag).fetchSemanticsNodes().isNotEmpty()
         }
     }

@@ -257,17 +257,14 @@ fun SpeakScreen(app: PocketApp, openModels: () -> Unit) {
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth().testTag("speak-min-frames-eos"),
             )
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text("Limit generation noise")
-                    Text("Restricts random starting noise. It may make speech more restrained, but very low values can flatten the voice.", style = MaterialTheme.typography.bodySmall)
-                }
-                Switch(
-                    checked = ui.noiseClampEnabled,
-                    onCheckedChange = { checked -> vm.update { state -> state.copy(noiseClampEnabled = checked) } },
-                    modifier = Modifier.semantics { contentDescription = "Limit random generation noise in Speak. A low limit can make speech more restrained but may flatten the voice." },
-                )
-            }
+            AccessibleSwitchRow(
+                title = "Limit generation noise",
+                description = "Restricts random starting noise. It may make speech more restrained, but very low values can flatten the voice.",
+                checked = ui.noiseClampEnabled,
+                accessibleDescription = "Limit random generation noise in Speak. A low limit can make speech more restrained but may flatten the voice.",
+                onCheckedChange = { checked -> vm.update { state -> state.copy(noiseClampEnabled = checked) } },
+                testTag = "speak-noise-clamp-toggle",
+            )
             if (ui.noiseClampEnabled) {
                 OutlinedTextField(
                     value = noiseClampText,

@@ -177,17 +177,14 @@ fun SettingsScreen(app: PocketApp) {
             )
 
             var eosText by remember { mutableStateOf(app.prefs.systemEosThreshold.toString()) }
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text("Custom end-of-speech threshold")
-                    Text("Changes how easily the model decides a sentence has finished. A lower value can make it speak longer; unusual values can cut words off or add silence.", style = MaterialTheme.typography.bodySmall)
-                }
-                Switch(
-                    checked = remember(prefsRev) { app.prefs.systemEosThresholdEnabled },
-                    onCheckedChange = { app.prefs.systemEosThresholdEnabled = it },
-                    modifier = Modifier.semantics { contentDescription = "Use a custom end-of-speech threshold for system speech. This changes how readily the model decides a sentence has finished; unusual values can cut words off or leave silence." },
-                )
-            }
+            AccessibleSwitchRow(
+                title = "Custom end-of-speech threshold",
+                description = "Changes how easily the model decides a sentence has finished. A lower value can make it speak longer; unusual values can cut words off or add silence.",
+                checked = remember(prefsRev) { app.prefs.systemEosThresholdEnabled },
+                accessibleDescription = "Use a custom end-of-speech threshold for system speech. This changes how readily the model decides a sentence has finished; unusual values can cut words off or leave silence.",
+                onCheckedChange = { app.prefs.systemEosThresholdEnabled = it },
+                testTag = "system-eos-threshold-toggle",
+            )
             if (app.prefs.systemEosThresholdEnabled) {
                 OutlinedTextField(
                     value = eosText,

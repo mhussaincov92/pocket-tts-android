@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material3.Card
@@ -18,6 +19,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.dynamicDarkColorScheme
@@ -32,6 +34,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -69,6 +75,45 @@ fun SectionCard(modifier: Modifier = Modifier, content: @Composable () -> Unit) 
 }
 
 /** A labelled pick-one control (a button that opens a menu); accessible as a single button. */
+/** A full-row switch whose label, hint and toggle state form one screen-reader control. */
+@Composable
+fun AccessibleSwitchRow(
+    title: String,
+    description: String,
+    checked: Boolean,
+    accessibleDescription: String,
+    onCheckedChange: (Boolean) -> Unit,
+    modifier: Modifier = Modifier,
+    testTag: String? = null,
+) {
+    val rowModifier = modifier
+        .fillMaxWidth()
+        .toggleable(
+            value = checked,
+            role = Role.Switch,
+            onValueChange = onCheckedChange,
+        )
+        .semantics(mergeDescendants = true) {
+            contentDescription = accessibleDescription
+        }
+    Row(
+        modifier = if (testTag == null) rowModifier else rowModifier.testTag(testTag),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(title)
+            Text(description, style = MaterialTheme.typography.bodySmall)
+        }
+        // The row owns the accessible toggle action. Clear the visual Switch's nested semantics
+        // so TalkBack does not encounter two separate controls for the same setting.
+        Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            modifier = Modifier.clearAndSetSemantics { },
+        )
+    }
+}
+
 @Composable
 fun <T> Picker(
     label: String,
