@@ -87,6 +87,39 @@ data class VoiceEncodingResult(
     val frameRate: Double,
 )
 
+/**
+ * Finds the largest text-token chunk that fits beside a conditioned voice in the transformer's
+ * KV cache. A longer reference consumes more positions, so smaller text chunks preserve room for
+ * the requested audio rather than letting the generation loop silently run out of cache.
+ *
+ * Returns zero only when the cache cannot fit even a single text token and its minimum audio room.
+ */
+internal fun maxTokensForVoiceCache(
+    requestedTokens: Int,
+    voicePromptFrames: Int,
+    kvCacheLength: Int,
+    frameRate: Double,
+): Int {
+    require(requestedTokens > 0 && voicePromptFrames >= 0 && kvCacheLength > 0)
+    require(frameRate.isFinite() && frameRate > 0.0)
+    val available = kvCacheLength.toLong() - voicePromptFrames.toLong() - 2L
+    if (available <= 0L) return 0
+
+    fun fits(tokens: Int): Boolean {
+        val audioFrames = ceil((tokens / 3.0 + 2.0) * frameRate).toLong()
+        return tokens.toLong() + audioFrames <= available
+    }
+
+    if (!fits(1)) return 0
+    var low = 1
+    var high = requestedTokens
+    while (low < high) {
+        val middle = low + (high - low + 1) / 2
+        if (fits(middle)) low = middle else high = middle - 1
+    }
+    return low
+}
+
 data class SynthesisStats(
     val chunks: Int,
     val frames: Int,
@@ -545,7 +578,19 @@ class PocketTtsEngine(val bundleDir: File, val options: EngineOptions = EngineOp
         voice.check()
         require(voice.engine === this) { "Voice belongs to another engine" }
         val start = System.nanoTime()
-        val chunks = planChunks(text, params)
+        val requestedTokenLimit = params.maxTokensPerChunk ?: config.maxTokenPerChunk
+        val effectiveTokenLimit = maxTokensForVoiceCache(
+            requestedTokenLimit, voice.promptFrames, kvCacheLength, config.frameRate,
+        )
+        require(effectiveTokenLimit > 0) {
+            "This voice reference leaves too little room in the model's transformer cache. Reduce the conditioning duration for this model."
+        }
+        // Treat the user's token count as an upper bound. If a long voice prompt uses more cache
+        // positions, split into smaller chunks so the full utterance can still be generated.
+        val generationParams = if (effectiveTokenLimit < requestedTokenLimit) {
+            params.copy(maxTokensPerChunk = effectiveTokenLimit)
+        } else params
+        val chunks = planChunks(text, generationParams)
         if (chunks.isEmpty()) return SynthesisStats(0, 0, 0.0, 0, 0, false)
         lmNs.set(0); flowNs.set(0)
         var decodeNs = 0L
@@ -556,7 +601,7 @@ class PocketTtsEngine(val bundleDir: File, val options: EngineOptions = EngineOp
             try {
                 for (chunk in chunks) {
                     if (cancel.isCancelled) break
-                    generateLatents(chunk, voice, params, cancel) { queue.put(Item.Latent(it)) }
+                    generateLatents(chunk, voice, generationParams, cancel) { queue.put(Item.Latent(it)) }
                     queue.put(Item.ChunkEnd)
                 }
                 queue.put(Item.Done)
