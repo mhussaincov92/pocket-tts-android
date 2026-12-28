@@ -565,12 +565,13 @@ class VoiceFeatureRegressionTest {
     }
 
     @Test
-    fun importRejectsMoreThan64ArchiveEntries() {
+    fun importRejectsMoreThan128ArchiveEntries() {
         val entries = mutableListOf(
             "manifest.json" to manifest(),
             "reference.wav" to wavBytes(),
         )
-        repeat(63) { entries += "directory-$it/" to byteArrayOf() }
+        // Directories are ZIP entries too, and the importer counts them towards its 128-entry cap.
+        repeat(127) { entries += "directory-$it/" to byteArrayOf() }
         assertImportRejected(zip(*entries.toTypedArray()), "too many files")
     }
 

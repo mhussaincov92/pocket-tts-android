@@ -6,6 +6,7 @@ import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.isToggleable
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextReplacement
@@ -203,6 +204,7 @@ class VoiceFeatureUiRegressionTest {
 
         compose.onNode(hasContentDescription("Use a custom end-of-speech threshold for system speech", substring = true))
             .performClick()
+        waitForTag("system-eos-threshold")
         compose.onNodeWithTag("system-eos-threshold").performTextReplacement("-5.5")
         compose.waitForIdle()
 
@@ -217,7 +219,7 @@ class VoiceFeatureUiRegressionTest {
         compose.onNodeWithText("Generation settings").performClick()
 
         compose.onNode(hasContentDescription("Limit random generation noise in Speak", substring = true)).performClick()
-        compose.waitForIdle()
+        waitForTag("speak-noise-clamp")
         compose.onNodeWithTag("speak-noise-clamp").performTextReplacement("0.5")
         compose.onNodeWithTag("speak-min-frames-eos").performTextReplacement("8")
         compose.waitForIdle()
@@ -235,6 +237,9 @@ class VoiceFeatureUiRegressionTest {
 
         compose.onNode(hasContentDescription("Reduce quiet background noise in the voice reference", substring = true))
             .performClick()
+        compose.waitUntil(timeoutMillis = 5_000) {
+            app.prefs.referenceProcessingOptions().noiseReductionEnabled
+        }
         compose.waitForIdle()
 
         assertTrue(app.prefs.referenceProcessingOptions().noiseReductionEnabled)
@@ -252,6 +257,9 @@ class VoiceFeatureUiRegressionTest {
 
         assertEquals(16.0, app.prefs.conditioningMaxSeconds(spec.id), 0.001)
         compose.onNodeWithText("Apply conditioning limit").performClick()
+        compose.waitUntil(timeoutMillis = 5_000) {
+            app.prefs.conditioningMaxSeconds(spec.id) == 12.0
+        }
         compose.waitForIdle()
 
         assertEquals(12.0, app.prefs.conditioningMaxSeconds(spec.id), 0.001)
@@ -265,9 +273,18 @@ class VoiceFeatureUiRegressionTest {
 
         compose.onNode(hasContentDescription("Save and reuse speaker embedding cache for this model", substring = true))
             .performClick()
+        compose.waitUntil(timeoutMillis = 5_000) {
+            !app.prefs.conditioningCacheEnabled(spec.id)
+        }
         compose.waitForIdle()
 
         assertFalse(app.prefs.conditioningCacheEnabled(spec.id))
+    }
+
+    private fun waitForTag(tag: String) {
+        compose.waitUntil(timeoutMillis = 5_000) {
+            compose.onAllNodesWithTag(tag).fetchSemanticsNodes().isNotEmpty()
+        }
     }
 
     private object FileRoots {
