@@ -18,6 +18,8 @@ import dev.pockettts.android.PocketApp
 import dev.pockettts.android.data.Catalog
 import dev.pockettts.android.data.VoiceOrigin
 import dev.pockettts.android.ui.SettingsScreen
+import dev.pockettts.android.ui.CreateVoiceDialog
+import dev.pockettts.android.ui.CreateMode
 import dev.pockettts.android.ui.SpeakScreen
 import dev.pockettts.android.ui.VoicesScreen
 import dev.pockettts.core.Audio
@@ -112,6 +114,21 @@ class VoiceFeatureUiRegressionTest {
         compose.onNodeWithText("Rebuild speaker embedding").assertExists()
         compose.onNodeWithText("Reprocess from preserved original recording").assertExists()
         assertTrue(app.voices.originalRecordingFile(id).isFile)
+    }
+
+    @Test
+    fun longerCloneDialogOffersAnAccessibleActionToUseTheFullSelectedDuration() {
+        compose.setContent { MaterialTheme { CreateVoiceDialog(app, CreateMode.RECORD, onDismiss = {}) } }
+
+        compose.onNodeWithText("Use all 20 seconds for cloning").assertExists()
+        compose.onNodeWithText("Use all 20 seconds for cloning").performClick()
+        compose.waitForIdle()
+
+        assertEquals(20.0, app.prefs.conditioningMaxSeconds(spec.id), 0.001)
+        compose.onNodeWithText(
+            "This model's current encoder limit covers the selected 20 seconds.",
+            substring = true,
+        ).assertExists()
     }
 
     @Test
