@@ -118,7 +118,7 @@ class VoiceFeatureUiRegressionTest {
 
     @Test
     fun longerCloneDialogOffersAnAccessibleActionToUseTheFullSelectedDuration() {
-        compose.setContent { MaterialTheme { CreateVoiceDialog(app, CreateMode.RECORD, onDismiss = {}) } }
+        compose.setContent { MaterialTheme { CreateVoiceDialog(app, spec.id, CreateMode.RECORD, onDismiss = {}) } }
 
         compose.onNodeWithText("Use all 20 seconds for cloning").assertExists()
         compose.onNodeWithText("Use all 20 seconds for cloning").performClick()
