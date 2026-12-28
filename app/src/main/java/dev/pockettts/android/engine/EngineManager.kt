@@ -305,13 +305,13 @@ class EngineManager(
             require(models.isInstalled(bundle)) { "Model $bundle is not installed" }
             val modelConfig = BundleConfig.load(File(models.dir(bundle), "bundle.json"))
             val maxVoiceFrames = voiceSettings.conditioningMaxFrames(bundle, modelConfig.frameRate)
-            // Keep enough transformer positions for the selected voice limit, one optional BOS
-            // frame, a complete text chunk, and the audio frames that chunk can request. The
-            // everyday 16-second default still fits the existing 512-position cache; a deliberate
-            // 20-second setting gets a modestly larger cache when the model export permits it.
+            // Keep the cache target stable for this model across preference changes. It is sized
+            // for the maximum supported 20-second reference so a model first warmed at 16 seconds
+            // can later use 20 seconds without needing to grow an ONNX graph already patched to 512.
+            val maxVoiceFramesForCache = ceil(20.0 * modelConfig.frameRate).toInt()
             val maxAudioFrames = ceil((modelConfig.maxTokenPerChunk / 3.0 + 2.0) * modelConfig.frameRate).toInt()
             val bosFrames = if (modelConfig.insertBosBeforeVoice) 1 else 0
-            val requiredKvCache = maxVoiceFrames + bosFrames + modelConfig.maxTokenPerChunk + maxAudioFrames + 2
+            val requiredKvCache = maxVoiceFramesForCache + bosFrames + modelConfig.maxTokenPerChunk + maxAudioFrames + 2
             val kvCacheLength = minOf(modelConfig.kvCacheLength, maxOf(512, requiredKvCache))
             val opts = EngineOptions(
                 maxVoiceFrames = maxVoiceFrames,
