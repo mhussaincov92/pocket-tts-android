@@ -118,7 +118,7 @@ class EngineManager(
         bundle: String,
         token: PocketTtsEngine.CancelToken? = null,
     ) = maintenanceLock.withLock {
-        while (allBundlesUnderMaintenance ||
+        while ((allBundlesUnderMaintenance && !alreadyUsingBundleOnThisThread(bundle)) ||
             voiceId in voicesUnderMaintenance ||
             (bundle in bundlesUnderMaintenance && !alreadyUsingBundleOnThisThread(bundle))
         ) {
@@ -140,7 +140,7 @@ class EngineManager(
 
     private fun beginBundleUse(bundle: String, token: PocketTtsEngine.CancelToken? = null) =
         maintenanceLock.withLock {
-            while (allBundlesUnderMaintenance ||
+            while ((allBundlesUnderMaintenance && !alreadyUsingBundleOnThisThread(bundle)) ||
                 (bundle in bundlesUnderMaintenance && !alreadyUsingBundleOnThisThread(bundle))
             ) {
                 try {
