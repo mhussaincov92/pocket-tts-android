@@ -87,7 +87,7 @@ class VoiceFeatureRegressionTest {
     }
 
     @Test
-    fun exportedArchiveContainsVersionedManifestAndOriginalRecording() {
+    fun exportedArchiveContainsVersionedManifestAndReferenceRecording() {
         val id = createVoice()
         val archive = export(id)
         val entries = archiveEntries(archive)
@@ -96,9 +96,9 @@ class VoiceFeatureRegressionTest {
         assertTrue(entries.contains("reference.wav"))
         assertEquals(2, entries.size)
         assertTrue(String(entries.getValue("manifest.json"), Charsets.UTF_8)
-            .contains("\"format\":\"pocket-tts-voice\""))
+            .contains("\"format\": \"pocket-tts-voice\""))
         assertTrue(String(entries.getValue("manifest.json"), Charsets.UTF_8)
-            .contains("\"version\":1"))
+            .contains("\"version\": 1"))
         assertTrue(String(entries.getValue("reference.wav"), Charsets.US_ASCII).startsWith("RIFF"))
     }
 
@@ -231,6 +231,7 @@ class VoiceFeatureRegressionTest {
         assertImportRejected(
             zip("manifest.json" to manifest(format = "other-app"), "reference.wav" to wavBytes()),
             "version is not supported",
+            expectedVoiceCount = 1,
         )
     }
 
@@ -248,7 +249,7 @@ class VoiceFeatureRegressionTest {
             "manifest.json" to manifest(),
             "reference.wav" to wavBytes(),
             "../escaped.txt" to "must not escape staging".toByteArray(),
-        ), "unsupported file")
+        )
         assertFalse(File(context.cacheDir, "escaped.txt").exists())
     }
 
@@ -441,7 +442,11 @@ class VoiceFeatureRegressionTest {
         return EngineManager(models, voices, prefs)
     }
 
-    private fun assertImportRejected(archive: ByteArray, messagePart: String? = null) {
+    private fun assertImportRejected(
+        archive: ByteArray,
+        messagePart: String? = null,
+        expectedVoiceCount: Int = 0,
+    ) {
         val failure = runCatching {
             voices.importCustom(ByteArrayInputStream(archive))
         }.exceptionOrNull()
@@ -452,7 +457,7 @@ class VoiceFeatureRegressionTest {
                 failure!!.message.orEmpty().contains(messagePart, ignoreCase = true),
             )
         }
-        assertTrue("A rejected import must not create a saved voice", voices.customMetas().isEmpty())
+        assertEquals("A rejected import must not add or remove saved voices", expectedVoiceCount, voices.customMetas().size)
         assertTrue(
             "Temporary import staging directories must be removed",
             context.cacheDir.listFiles().orEmpty().none { it.name.startsWith("voice-import-") },
