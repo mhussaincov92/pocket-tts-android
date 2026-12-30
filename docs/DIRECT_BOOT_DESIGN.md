@@ -2,9 +2,9 @@
 
 ## Status
 
-**Planned; not implemented.** The current Android TTS service is not marked `android:directBootAware`. Pocket TTS must not claim that a cloned voice is available before first unlock until the device-protected runtime and its acceptance tests are complete.
+**Storage foundation in progress; not available to users yet.** `DirectBootStore` now has the first device-protected snapshot-copy implementation and `VoiceStore` can validate the minimum voice files needed for it. The UI does not expose this yet, the TTS runtime does not read these copies, and the service is deliberately not marked `android:directBootAware`.
 
-This document defines the intended behaviour before code is changed. It is separate from ordinary screen-off playback.
+The pre-unlock runtime, lifecycle transition, accessible opt-in UI and full acceptance tests are still outstanding. Do not claim that cloned-voice speech works before first unlock. This work is separate from ordinary screen-off playback.
 
 ## What Direct Boot means
 
@@ -47,6 +47,8 @@ The source voice remains in credential-protected storage. Enabling boot use crea
 | Required language model files and bundle metadata | Keep | Copy the complete selected model bundle |
 | Notes, unrelated preferences and other voice data | Keep | Do not copy unless a demonstrated runtime dependency requires it |
 
+The current copy implementation includes the complete selected model folder and only `meta.json`, `reference.wav`, `emb_<model>.safetensors` and its matching `.json` cache metadata for the selected clone. It deliberately excludes `original.wav`. A full pre-unlock TTS runtime must still verify that these files are sufficient on device.
+
 The device-protected snapshot must contain only what the pre-unlock TTS engine needs. In particular, it must not contain the user's original recording, a complete voice backup, unrelated custom voices, or an unselected model.
 
 A cached embedding must be checked against the processed reference, model encoder and tensor identity before it is copied. If no valid embedding exists, Pocket TTS must generate and verify it while CE storage is available, before enabling boot use. It must not silently fall back to copying the original recording.
@@ -55,7 +57,7 @@ A cached embedding must be checked against the processed reference, model encode
 
 - Use `createDeviceProtectedStorageContext()` and a dedicated DE directory. Do not move all existing app files or migrate the entire normal preferences file.
 - Copy only a selected model and its selected voice data. The model copy must include every required ONNX graph, external weight file, tokenizer, bundle configuration and the complete marker.
-- Build each update in a temporary staging directory. Verify required files, sizes and fingerprints, then publish the new snapshot atomically. A crash or low-storage error must leave either the previous valid snapshot or no enabled snapshot, never a half-written one.
+- The current snapshot-store foundation builds a model and voice copy in a temporary staging directory, checks available space, verifies model/reference/embedding fingerprints, and rolls back handled installation failures. Crash-recovery journalling and generation-safe runtime switching remain outstanding before this can be treated as crash-safe.
 - Use a versioned boot manifest containing the model ID, language, voice ID, file fingerprints and snapshot format version. Reject unknown versions and incomplete snapshots.
 - Check available storage before copying. Explain the additional space required in plain language and allow cancellation.
 - Replacing a voice, changing its prepared reference, changing/removing the model, or updating incompatible model files invalidates the corresponding boot snapshot. Rebuild it only after the user is unlocked and the user has chosen to keep boot use enabled.
