@@ -60,7 +60,7 @@ Pocket TTS keeps the most recently used two model sessions and three conditioned
 
 Android memory-pressure callbacks are handled off the UI/TTS callback thread. Idle models can be released; active screen-reader speech is allowed to finish. Hiding the app window alone is not treated as a low-memory warning.
 
-Speak writes its shareable WAV as audio is generated instead of keeping the entire utterance in a list of PCM arrays and then concatenating another full-size copy. Voice imports are decoded only up to the selected duration, directly into bounded mono audio. A new voice intentionally keeps both the decoded source and its processed reference so the user can audition them and reprocess later; for a 20-second clip, the two audio buffers are still retained while the draft is being reviewed. A single ONNX voice-encoder call cannot be interrupted midway, so cancellation takes effect immediately before or after that call, not inside it. The selected 60-second mono 24 kHz source buffer is about 5.5 MiB as Float32 audio; this is only the source buffer, not a measurement of total app memory or encoder peak usage. Longer cloning has not yet been profiled on a physical handset.
+Speak writes its shareable WAV as audio is generated instead of keeping the entire utterance in a list of PCM arrays and then concatenating another full-size copy. Voice imports are decoded only up to the selected duration, directly into bounded mono audio. A new voice intentionally keeps both the decoded source and its processed reference so the user can audition them and reprocess later; for a 60-second clip, the two audio buffers are still retained while the draft is being reviewed. A single ONNX voice-encoder call cannot be interrupted midway, so cancellation takes effect immediately before or after that call, not inside it. The selected 60-second mono 24 kHz source buffer is about 5.5 MiB as Float32 audio; this is only the source buffer, not a measurement of total app memory or encoder peak usage. Longer cloning has not yet been profiled on a physical handset.
 
 ## Versioning
 
@@ -160,6 +160,12 @@ What changed:
 The rest of each step is mostly per-op overhead, from about 1,500 small, dynamically shaped
 ops. Performance work in this fork stays focused on the existing Pocket TTS ONNX pipeline and
 measured results on the target phone, rather than adding another model implementation.
+
+
+
+### Screen-off, Direct Boot and Reader controls
+
+Screen-off system TTS, Direct Boot before the first unlock after a restart, and in-app Reader lock-screen media controls are three separate behaviours. Screen-off system TTS is documented in [SCREEN_OFF_TTS_ACCEPTANCE.md](docs/SCREEN_OFF_TTS_ACCEPTANCE.md). Direct Boot voice support is **planned but not implemented**; its privacy boundary and acceptance requirements are in [DIRECT_BOOT_DESIGN.md](docs/DIRECT_BOOT_DESIGN.md). The TTS service is not yet declared Direct-Boot-aware. Reader media controls, if added, will be a separate media-session feature.
 
 ## Screen-off and lock-screen TTS
 
