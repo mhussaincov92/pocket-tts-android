@@ -27,6 +27,7 @@ class PocketApp : Application() {
         private set
     lateinit var engines: EngineManager
         private set
+    val directBoot = dev.pockettts.android.data.DirectBootStore(this)
 
     override fun onCreate() {
         super.onCreate()

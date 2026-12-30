@@ -3,6 +3,7 @@ package dev.pockettts.android.data
 import android.content.Context
 import dev.pockettts.android.audio.AudioDecoder
 import dev.pockettts.core.Audio
+import dev.pockettts.core.BundleConfig
 import dev.pockettts.core.PocketTtsEngine
 import dev.pockettts.core.VoicePrompt
 import dev.pockettts.core.Wav
@@ -471,6 +472,72 @@ class VoiceStore(private val context: Context) {
     fun customMeta(id: String): CustomMeta? = runCatching {
         json.decodeFromString(CustomMeta.serializer(), File(customDir(id), "meta.json").readText())
     }.getOrNull()
+
+
+    /**
+     * Returns only the minimum validated files needed to use this custom voice before first unlock.
+     * The original decoded recording is deliberately excluded from this payload.
+     */
+    fun directBootPayload(
+        id: String,
+        bundle: String,
+        bundleDir: File,
+        maxVoiceFrames: Int,
+    ): Map<String, File> {
+        require(id.matches(Regex("[A-Za-z0-9_-]{1,64}"))) { "The saved voice ID is invalid." }
+        require(Catalog.bundle(bundle)?.canClone == true) { "This model cannot use cloned voices." }
+        require(bundleDir.name == bundle && bundleDir.isDirectory) { "The selected model folder is missing." }
+
+        val meta = customMeta(id) ?: error("The saved voice could not be read.")
+        require(meta.id == id && meta.consent) {
+            "This voice does not have the required saved consent record."
+        }
+
+        val reference = referenceFile(id).takeIf { it.isFile }
+            ?: error("The saved voice has no processed reference recording.")
+        val embedding = embeddingFile(id, bundle).takeIf { it.isFile }
+            ?: error("A saved speaker embedding must be prepared before boot use can be enabled.")
+        val metadataFile = embeddingMetadataFile(id, bundle).takeIf { it.isFile }
+            ?: error("The speaker embedding has no validation metadata.")
+
+        val metadata = json.decodeFromString(
+            EmbeddingCacheMetadata.serializer(),
+            metadataFile.readText(),
+        )
+        val tensor = VoicePrompt.Embedding.load(embedding)
+        val expectedEncoder = conditioningEncoderFingerprint(bundle, bundleDir, maxVoiceFrames)
+        val modelConfig = BundleConfig.load(File(bundleDir, "bundle.json"))
+
+        require(metadata.bundle == bundle) { "The speaker embedding belongs to a different model." }
+        require(metadata.sourceFingerprint == sha256(reference)) {
+            "The speaker embedding is out of date for this voice reference."
+        }
+        require(metadata.encoderFingerprint == expectedEncoder) {
+            "The speaker embedding was created by a different model encoder or conditioning limit."
+        }
+        require(metadata.embeddingFingerprint == sha256(embedding)) {
+            "The speaker embedding file does not match its saved identity."
+        }
+        require(metadata.embeddingFrames == tensor.frames && tensor.dim == modelConfig.conditioningDim) {
+            "The speaker embedding has incompatible dimensions."
+        }
+        require(metadata.inputDurationSeconds.isFinite() && metadata.inputDurationSeconds > 0.0) {
+            "The speaker embedding contains invalid duration information."
+        }
+
+        return linkedMapOf(
+            "meta.json" to File(customDir(id), "meta.json"),
+            "reference.wav" to reference,
+            "emb_$bundle.safetensors" to embedding,
+            "emb_$bundle.json" to metadataFile,
+        )
+    }
+
+    /** Removes only this voice's persistent derived tensor; source and reference audio are untouched. */
+    fun removeCustomEmbeddingCache(id: String, bundle: String) {
+        embeddingFile(id, bundle).delete()
+        embeddingMetadataFile(id, bundle).delete()
+    }
 
     /**
      * Saves a new custom voice from a reference recording. If [embedding] was already computed

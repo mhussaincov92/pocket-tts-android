@@ -30,6 +30,7 @@ The goal is a reliable, accessible Pocket TTS Android fork, not a general-purpos
 
 ### 3b. Opt-in Direct Boot cloned voice
 
+- **Storage foundation started:** `DirectBootStore` can stage a complete selected model plus the validated minimal voice payload in device-protected storage. `VoiceStore.directBootPayload()` rejects missing/stale embeddings and excludes the original recording. This is not yet exposed in the UI or used by the TTS runtime.
 - Add an explicit per-custom-voice opt-in, with at most one selected boot clone for each model/language.
 - Copy—not move—the complete required model and the selected clone's validated processed reference/embedding into device-protected storage.
 - Keep the original decoded recording, unrelated voices, voice backups and normal app preferences in credential-protected storage.

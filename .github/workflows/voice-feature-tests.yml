@@ -2,10 +2,12 @@ name: Voice feature regression tests
 
 on:
   pull_request:
-    branches: [main, publication/clean-candidate]
+    branches: [main, publication/clean-candidate, "docs/screen-off-tts-acceptance"]
     types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - "app/src/main/java/dev/pockettts/android/data/VoiceStore.kt"
+      - "app/src/main/java/dev/pockettts/android/data/DirectBootStore.kt"
+      - "app/src/main/java/dev/pockettts/android/PocketApp.kt"
       - "app/src/main/java/dev/pockettts/android/data/Prefs.kt"
       - "app/src/main/java/dev/pockettts/android/engine/EngineManager.kt"
       - "app/src/main/java/dev/pockettts/android/tts/PocketTtsService.kt"
@@ -17,7 +19,7 @@ on:
       - "gradle/libs.versions.toml"
       - ".github/workflows/voice-feature-tests.yml"
   push:
-    branches: [main, "feature/advanced-speech-controls", "work/accessibility-first-voice-controls"]
+    branches: [main, "feature/advanced-speech-controls", "work/accessibility-first-voice-controls", "feature/direct-boot-voice-storage"]
 
 permissions:
   contents: read
