@@ -231,7 +231,6 @@ class VoiceFeatureRegressionTest {
         assertImportRejected(
             zip("manifest.json" to manifest(format = "other-app"), "reference.wav" to wavBytes()),
             "version is not supported",
-            expectedVoiceCount = 1,
         )
     }
 
@@ -249,7 +248,7 @@ class VoiceFeatureRegressionTest {
             "manifest.json" to manifest(),
             "reference.wav" to wavBytes(),
             "../escaped.txt" to "must not escape staging".toByteArray(),
-        )
+        ))
         assertFalse(File(context.cacheDir, "escaped.txt").exists())
     }
 
@@ -351,6 +350,7 @@ class VoiceFeatureRegressionTest {
         assertImportRejected(
             zip("manifest.json" to manifest(version = 99), "reference.wav" to wavBytes()),
             "version is not supported",
+            expectedVoiceCount = 1,
         )
         assertEquals("Keep me", voices.customMeta(existing)!!.name)
         assertEquals(1, voices.customMetas().size)
