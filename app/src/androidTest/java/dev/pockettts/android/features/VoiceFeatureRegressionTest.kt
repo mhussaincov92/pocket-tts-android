@@ -1,0 +1,466 @@
+package dev.pockettts.android.features
+
+import android.content.Context
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import dev.pockettts.android.data.Catalog
+import dev.pockettts.android.data.ModelStore
+import dev.pockettts.android.data.Prefs
+import dev.pockettts.android.data.VoiceOrigin
+import dev.pockettts.android.data.VoiceStore
+import dev.pockettts.android.engine.EngineManager
+import dev.pockettts.core.Audio
+import dev.pockettts.core.VoicePrompt
+import dev.pockettts.core.Wav
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.util.zip.ZipEntry
+import java.util.zip.ZipInputStream
+import java.util.zip.ZipOutputStream
+import kotlin.math.PI
+import kotlin.math.sin
+
+/**
+ * Regression coverage for this fork's additions only:
+ * - versioned .pocketvoice import/export and archive validation;
+ * - cached model-specific speaker embeddings in backups;
+ * - built-in voice visibility preferences and hidden-preset fallback.
+ *
+ * These tests deliberately do not repeat the upstream ONNX, tokenizer, synthesis or benchmark
+ * suites. They use synthetic local audio and never download models or upload voice data.
+ */
+@RunWith(AndroidJUnit4::class)
+class VoiceFeatureRegressionTest {
+    private lateinit var context: Context
+    private lateinit var voices: VoiceStore
+    private lateinit var prefs: Prefs
+
+    @Before
+    fun setUp() {
+        context = InstrumentationRegistry.getInstrumentation().targetContext
+        File(context.filesDir, "voices").deleteRecursively()
+        context.getSharedPreferences("pocket_tts", Context.MODE_PRIVATE)
+            .edit().clear().commit()
+        voices = VoiceStore(context)
+        prefs = Prefs(context)
+    }
+
+    @After
+    fun tearDown() {
+        File(context.filesDir, "voices").deleteRecursively()
+        context.getSharedPreferences("pocket_tts", Context.MODE_PRIVATE)
+            .edit().clear().commit()
+        context.cacheDir.listFiles().orEmpty()
+            .filter { it.name.startsWith("voice-import-") || it.name.startsWith("voice-feature-") }
+            .forEach { it.deleteRecursively() }
+    }
+
+    @Test
+    fun exportImportRoundTripPreservesVoiceAndCreatesFreshId() {
+        val sourceId = createVoice(name = "Majestic Sample", note = "Created for the test", durationSec = 1.25)
+        val archive = export(sourceId)
+
+        val importedId = voices.importCustom(ByteArrayInputStream(archive))
+
+        assertFalse("Import must never reuse the source voice ID", sourceId == importedId)
+        val imported = voices.customMeta(importedId)
+        assertNotNull(imported)
+        assertEquals("Majestic Sample", imported!!.name)
+        assertEquals("Created for the test", imported.note)
+        assertEquals(VoiceOrigin.IMPORTED, imported.origin)
+        assertTrue(imported.consent)
+        assertEquals(1.25, voices.referenceAudio(importedId).durationSec, 0.001)
+        assertEquals(2, voices.customMetas().size)
+    }
+
+    @Test
+    fun exportedArchiveContainsVersionedManifestAndReferenceRecording() {
+        val id = createVoice()
+        val archive = export(id)
+        val entries = archiveEntries(archive)
+
+        assertTrue(entries.contains("manifest.json"))
+        assertTrue(entries.contains("reference.wav"))
+        assertEquals(2, entries.size)
+        assertTrue(String(entries.getValue("manifest.json"), Charsets.UTF_8)
+            .contains("\"format\": \"pocket-tts-voice\""))
+        assertTrue(String(entries.getValue("manifest.json"), Charsets.UTF_8)
+            .contains("\"version\": 1"))
+        assertTrue(String(entries.getValue("reference.wav"), Charsets.US_ASCII).startsWith("RIFF"))
+    }
+
+    @Test
+    fun embeddingCacheIsExportedAndRestoredForItsModelOnly() {
+        val bundle = Catalog.bundles.first { it.canClone }.id
+        val expected = VoicePrompt.Embedding(3, 4, floatArrayOf(
+            0.1f, 0.2f, 0.3f, 0.4f,
+            0.5f, 0.6f, 0.7f, 0.8f,
+            0.9f, 1.0f, 1.1f, 1.2f,
+        ))
+        val sourceId = createVoice(bundle = bundle, embedding = expected)
+        val entries = archiveEntries(export(sourceId))
+        assertTrue(entries.contains("embeddings/$bundle.safetensors"))
+
+        val importedId = voices.importCustom(ByteArrayInputStream(export(sourceId)))
+        val restoredFile = File(context.filesDir, "voices/custom/$importedId/emb_$bundle.safetensors")
+        assertTrue(restoredFile.isFile)
+        val restored = VoicePrompt.Embedding.load(restoredFile)
+        assertEquals(expected.frames, restored.frames)
+        assertEquals(expected.dim, restored.dim)
+        assertTrue(expected.data.contentEquals(restored.data))
+    }
+
+    @Test
+    fun importedNameAndNoteAreBounded() {
+        val id = voices.importCustom(ByteArrayInputStream(zip(
+            "manifest.json" to manifest(name = "N".repeat(90), note = "n".repeat(600)),
+            "reference.wav" to wavBytes(),
+        )))
+        val meta = voices.customMeta(id)!!
+        assertEquals(64, meta.name.length)
+        assertEquals(500, meta.note.length)
+    }
+
+    @Test
+    fun exportRejectsVoiceWhoseSourceRecordingIsMissing() {
+        val id = createVoice()
+        voices.referenceFile(id).delete()
+        val error = runCatching { export(id) }.exceptionOrNull()
+        assertNotNull(error)
+        assertTrue(error!!.message.orEmpty().contains("reference recording"))
+    }
+
+    @Test
+    fun exportSkipsUnrecognisedFilesFromVoiceFolder() {
+        val id = createVoice()
+        val folder = File(context.filesDir, "voices/custom/$id")
+        File(folder, "unexpected.txt").writeText("not part of a voice backup")
+        File(folder, "emb_not-a-supported-model.safetensors").writeBytes(byteArrayOf(1, 2, 3))
+        val entries = archiveEntries(export(id))
+        assertFalse(entries.contains("unexpected.txt"))
+        assertFalse(entries.keys.any { it.contains("not-a-supported-model") })
+    }
+
+    @Test
+    fun presetVisibilityDefaultsToShownAndPersistsWhenHidden() {
+        assertTrue(prefs.showBuiltinVoices)
+        val before = prefs.changes.value
+        prefs.showBuiltinVoices = false
+        assertFalse(prefs.showBuiltinVoices)
+        assertEquals(before + 1, prefs.changes.value)
+        assertFalse(Prefs(context).showBuiltinVoices)
+    }
+
+    @Test
+    fun hidingBuiltinsLeavesCustomVoicesVisibleInVoiceStore() {
+        val spec = Catalog.bundles.first { it.canClone }
+        val key = spec.voices.first().key
+        val builtin = voices.builtinFile(spec.id, key)
+        builtin.parentFile!!.mkdirs()
+        builtin.writeBytes(byteArrayOf(1, 2, 3))
+        val customId = createVoice()
+
+        assertTrue(voices.voicesFor(spec.id, includeBuiltins = true).any { it.builtin })
+        val hidden = voices.voicesFor(spec.id, includeBuiltins = false)
+        assertFalse(hidden.any { it.builtin })
+        assertTrue(hidden.any { it.id == "c:$customId" && !it.builtin })
+    }
+
+    @Test
+    fun hiddenPresetRemainsAnInternalFallbackWhenNoCustomVoiceExists() {
+        val spec = Catalog.bundles.first { it.canClone }
+        val defaultKey = Catalog.defaultVoiceFor(spec.id)
+        val defaultFile = voices.builtinFile(spec.id, defaultKey)
+        defaultFile.parentFile!!.mkdirs()
+        defaultFile.writeBytes(byteArrayOf(1, 2, 3))
+        prefs.showBuiltinVoices = false
+
+        val manager = engineManager()
+        assertEquals("b:$defaultKey", manager.resolveVoice(spec.id, null))
+        assertTrue(voices.voicesFor(spec.id, includeBuiltins = false).isEmpty())
+    }
+
+    @Test
+    fun hiddenPresetPrefersAnAvailableCustomVoiceOverInternalFallback() {
+        val spec = Catalog.bundles.first { it.canClone }
+        val defaultKey = Catalog.defaultVoiceFor(spec.id)
+        val defaultFile = voices.builtinFile(spec.id, defaultKey)
+        defaultFile.parentFile!!.mkdirs()
+        defaultFile.writeBytes(byteArrayOf(1, 2, 3))
+        val customId = createVoice()
+        prefs.showBuiltinVoices = false
+
+        assertEquals("c:$customId", engineManager().resolveVoice(spec.id, null))
+    }
+
+    @Test
+    fun savedCustomVoiceRemainsStoredEvenWhenSelectedModelCannotClone() {
+        val id = createVoice()
+        val unsupported = Catalog.bundles.first { !it.canClone }
+
+        assertNotNull(voices.customMeta(id))
+        assertTrue(voices.customMetas().any { it.id == id })
+        assertTrue(voices.voicesFor(unsupported.id, includeBuiltins = false).isEmpty())
+    }
+
+    @Test
+    fun importRejectsMissingManifest() {
+        assertImportRejected(zip("reference.wav" to wavBytes()))
+    }
+
+    @Test
+    fun importRejectsMissingReferenceRecording() {
+        assertImportRejected(zip("manifest.json" to manifest()))
+    }
+
+    @Test
+    fun importRejectsUnknownBackupFormat() {
+        assertImportRejected(
+            zip("manifest.json" to manifest(format = "other-app"), "reference.wav" to wavBytes()),
+            "version is not supported",
+        )
+    }
+
+    @Test
+    fun importRejectsUnsupportedBackupVersion() {
+        assertImportRejected(
+            zip("manifest.json" to manifest(version = 99), "reference.wav" to wavBytes()),
+            "version is not supported",
+        )
+    }
+
+    @Test
+    fun importRejectsPathTraversalBeforeWritingFiles() {
+        assertImportRejected(zip(
+            "manifest.json" to manifest(),
+            "reference.wav" to wavBytes(),
+            "../escaped.txt" to "must not escape staging".toByteArray(),
+        ))
+        assertFalse(File(context.cacheDir, "escaped.txt").exists())
+    }
+
+    @Test
+    fun importRejectsUnexpectedFilesAndManifestEntryMismatches() {
+        assertImportRejected(zip(
+            "manifest.json" to manifest(),
+            "reference.wav" to wavBytes(),
+            "unexpected.txt" to byteArrayOf(1),
+        ), "unsupported file")
+        assertImportRejected(zip(
+            "manifest.json" to manifest(),
+            "reference.wav" to wavBytes(),
+            "embeddings/extra.safetensors" to byteArrayOf(1),
+        ), "do not match its manifest")
+    }
+
+    @Test
+    fun importRejectsUnknownEmbeddingBundle() {
+        val unknown = "not-a-real-model"
+        val embedding = embeddingBytes()
+        assertImportRejected(zip(
+            "manifest.json" to manifest(bundles = listOf(unknown)),
+            "reference.wav" to wavBytes(),
+            "embeddings/$unknown.safetensors" to embedding,
+        ), "unsupported model")
+    }
+
+    @Test
+    fun importRejectsMalformedSafetensorsEmbedding() {
+        val bundle = Catalog.bundles.first { it.canClone }.id
+        assertImportRejected(zip(
+            "manifest.json" to manifest(bundles = listOf(bundle)),
+            "reference.wav" to wavBytes(),
+            "embeddings/$bundle.safetensors" to "not a safetensors file".toByteArray(),
+        ))
+    }
+
+    @Test
+    fun importRejectsReferenceShorterThanHalfASecond() {
+        assertImportRejected(zip(
+            "manifest.json" to manifest(),
+            "reference.wav" to wavBytes(durationSec = 0.49),
+        ), "unsupported length")
+    }
+
+    @Test
+    fun importRejectsInvalidWaveData() {
+        assertImportRejected(zip(
+            "manifest.json" to manifest(),
+            "reference.wav" to byteArrayOf(1, 2, 3, 4),
+        ))
+    }
+
+    @Test
+    fun importRejectsManifestLargerThan256KiB() {
+        assertImportRejected(zip(
+            "manifest.json" to manifest(note = "n".repeat(256 * 1024)),
+            "reference.wav" to wavBytes(),
+        ), "manifest is too large")
+    }
+
+    @Test
+    fun importRejectsMoreThan64ArchiveEntries() {
+        val entries = mutableListOf(
+            "manifest.json" to manifest(),
+            "reference.wav" to wavBytes(),
+        )
+        repeat(63) { entries += "directory-$it/" to byteArrayOf() }
+        assertImportRejected(zip(*entries.toTypedArray()), "too many files")
+    }
+
+
+    @Test
+    fun importRejectsSingleExpandedEntryOver32MiB() {
+        val oversized = ByteArray(32 * 1024 * 1024 + 1)
+        assertImportRejected(zip(
+            "manifest.json" to manifest(),
+            "reference.wav" to oversized,
+        ), "too large to import safely")
+    }
+
+    @Test
+    fun importRejectsTotalExpandedArchiveOver64MiB() {
+        val models = Catalog.bundles.filter { it.canClone }.take(2).map { it.id }
+        assertEquals("The catalogue must supply two clone-capable models for this fixture", 2, models.size)
+        val largeEntry = ByteArray(22 * 1024 * 1024)
+        assertImportRejected(zip(
+            "manifest.json" to manifest(bundles = models),
+            "reference.wav" to largeEntry,
+            "embeddings/${models[0]}.safetensors" to largeEntry,
+            "embeddings/${models[1]}.safetensors" to largeEntry,
+        ), "too large to import safely")
+    }
+
+    @Test
+    fun failedImportDoesNotOverwriteOrRemoveAnExistingVoice() {
+        val existing = createVoice(name = "Keep me")
+        assertImportRejected(
+            zip("manifest.json" to manifest(version = 99), "reference.wav" to wavBytes()),
+            "version is not supported",
+            expectedVoiceCount = 1,
+        )
+        assertEquals("Keep me", voices.customMeta(existing)!!.name)
+        assertEquals(1, voices.customMetas().size)
+    }
+
+    private fun createVoice(
+        name: String = "Feature test voice",
+        note: String = "Synthetic fixture",
+        durationSec: Double = 1.0,
+        bundle: String? = null,
+        embedding: VoicePrompt.Embedding? = null,
+    ): String = voices.createCustom(
+        name = name,
+        origin = VoiceOrigin.IMPORTED,
+        note = note,
+        reference = syntheticAudio(durationSec),
+        consent = true,
+        bundle = bundle,
+        embedding = embedding,
+    )
+
+    private fun syntheticAudio(durationSec: Double): Audio {
+        val count = (24_000 * durationSec).toInt()
+        val samples = FloatArray(count) { index ->
+            (0.15 * sin(2.0 * PI * 440.0 * index / 24_000.0)).toFloat()
+        }
+        return Audio(samples, 24_000)
+    }
+
+    private fun wavBytes(durationSec: Double = 1.0): ByteArray =
+        ByteArrayOutputStream().use { out ->
+            Wav.write(out, syntheticAudio(durationSec))
+            out.toByteArray()
+        }
+
+    private fun manifest(
+        format: String = "pocket-tts-voice",
+        version: Int = 1,
+        name: String = "Backup voice",
+        note: String = "Backup fixture",
+        bundles: List<String> = emptyList(),
+    ): ByteArray {
+        val models = bundles.joinToString(",") { "\"$it\"" }
+        return """{"format":"$format","version":$version,"voice":{"id":"source-id","name":"$name","origin":"IMPORTED","note":"$note","createdAt":12345,"consent":true},"embeddingBundles":[$models]}"""
+            .toByteArray(Charsets.UTF_8)
+    }
+
+    private fun zip(vararg entries: Pair<String, ByteArray>): ByteArray =
+        ByteArrayOutputStream().use { output ->
+            ZipOutputStream(output).use { archive ->
+                entries.forEach { (name, bytes) ->
+                    archive.putNextEntry(ZipEntry(name))
+                    archive.write(bytes)
+                    archive.closeEntry()
+                }
+            }
+            output.toByteArray()
+        }
+
+    private fun export(id: String): ByteArray =
+        ByteArrayOutputStream().use { output ->
+            voices.exportCustom(id, output)
+            output.toByteArray()
+        }
+
+    private fun archiveEntries(bytes: ByteArray): Map<String, ByteArray> {
+        val entries = linkedMapOf<String, ByteArray>()
+        ZipInputStream(ByteArrayInputStream(bytes)).use { input ->
+            while (true) {
+                val entry = input.nextEntry ?: break
+                if (!entry.isDirectory) entries[entry.name] = input.readBytes()
+                input.closeEntry()
+            }
+        }
+        return entries
+    }
+
+    private fun embeddingBytes(): ByteArray {
+        val file = File(context.cacheDir, "voice-feature-embedding.safetensors")
+        VoicePrompt.Embedding(2, 4, FloatArray(8) { it / 10f }).save(file)
+        return file.readBytes().also { file.delete() }
+    }
+
+    private fun engineManager(): EngineManager {
+        val models = ModelStore(
+            context,
+            CoroutineScope(SupervisorJob() + Dispatchers.Unconfined),
+        ) { voices }
+        return EngineManager(models, voices, prefs)
+    }
+
+    private fun assertImportRejected(
+        archive: ByteArray,
+        messagePart: String? = null,
+        expectedVoiceCount: Int = 0,
+    ) {
+        val failure = runCatching {
+            voices.importCustom(ByteArrayInputStream(archive))
+        }.exceptionOrNull()
+        assertNotNull("The malformed backup should be rejected", failure)
+        if (messagePart != null) {
+            assertTrue(
+                "Expected rejection mentioning '$messagePart', got: ${failure!!.message}",
+                failure!!.message.orEmpty().contains(messagePart, ignoreCase = true),
+            )
+        }
+        assertEquals("A rejected import must not add or remove saved voices", expectedVoiceCount, voices.customMetas().size)
+        assertTrue(
+            "Temporary import staging directories must be removed",
+            context.cacheDir.listFiles().orEmpty().none { it.name.startsWith("voice-import-") },
+        )
+    }
+}

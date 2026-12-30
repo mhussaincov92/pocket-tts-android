@@ -2,6 +2,16 @@
 
 This repository is an independent fork of [Glowing-Radiant's Pocket TTS for Android](https://github.com/Glowing-Radiant/pocket-tts-android). It builds on that project's implementation and retains its MIT licence and notices; changes made in this fork are maintained separately. It is not affiliated with or endorsed by Kyutai or the original project maintainers.
 
+## Project origin and attribution
+
+This Android application is derived from [Glowing-Radiant's open-source Pocket TTS for Android project](https://github.com/Glowing-Radiant/pocket-tts-android). The initial Android application source in this fork came from that repository; the starting upstream source revision recorded for this copy is `401555ac99ee4369933c1fc8aa8427ac69a585f3`.
+
+This repository is **not the original Android port** and does not claim authorship of the upstream implementation. It retains the upstream MIT licence and notices. This public repository is a clean-history publication of a later maintained fork; the original private development repository retains the longer working history.
+
+Changes maintained in this fork include the configurable 1–20 second voice-reference capture/import limit, hiding built-in presets while retaining an internal speech fallback, portable `.pocketvoice` custom-voice backups, and archive validation for safe import. These changes build on the upstream Android application rather than replacing or erasing its contribution.
+
+The underlying Pocket TTS model is by [Kyutai](https://github.com/kyutai-labs/pocket-tts); the Android ONNX model export is by [KevinAHM](https://huggingface.co/KevinAHM/pocket-tts-onnx). Model weights, bundled voice assets, and third-party model exports retain their own attribution and licence terms. See [UPSTREAM_ATTRIBUTION.md](docs/UPSTREAM_ATTRIBUTION.md).
+
 An unofficial, fully on-device Android port of [Kyutai's Pocket TTS](https://github.com/kyutai-labs/pocket-tts):
 
 * **A system text-to-speech engine**: pick it in *Settings → Accessibility → Text-to-speech output* and
@@ -138,6 +148,14 @@ Whisper transcribes the generated speech correctly, including at 2× speed.
 `./gradlew :app:connectedDebugAndroidTest` runs on a phone. It downloads the English model,
 measures latency and speed, clones a voice, and drives the real system `TextToSpeech` service.
 
+The fork-specific voice-library regression suite is separate:
+
+```
+./gradlew :app:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=dev.pockettts.android.features.VoiceFeatureRegressionTest,dev.pockettts.android.features.VoiceFeatureUiRegressionTest
+```
+
+It runs only the two fork-specific regression classes for `.pocketvoice` backup/import and built-in-voice visibility, including Compose screen controls. It uses synthetic audio, requires no downloaded model, and does not repeat the upstream ONNX, tokenizer, synthesis or benchmark instrumentation tests. GitHub Actions runs this class on an Android 16 (API 36) emulator when the relevant feature code changes.
+
 ## Install
 
 **This fork has no published APK release yet.** When one is published, the signed APK and its
@@ -165,8 +183,8 @@ testing only. To sign locally with your own key, copy `keystore.properties.examp
 environment.
 
 For GitHub Releases, configure the repository Actions secrets `POCKET_TTS_KEYSTORE_BASE64`,
-`POCKET_TTS_KEYSTORE_PASSWORD`, `POCKET_TTS_KEY_PASSWORD`, and
-`POCKET_TTS_EXPECTED_CERT_SHA256` before creating a release tag. The expected SHA-256 must match
+`POCKET_TTS_KEYSTORE_PASSWORD`, `POCKET_TTS_KEY_PASSWORD`, `POCKET_TTS_KEY_ALIAS`, and
+`POCKET_TTS_EXPECTED_CERT_SHA256` before creating a release tag. See [release signing setup](docs/RELEASE_SIGNING.md) for the PowerShell and GitHub CLI instructions. The expected SHA-256 must match
 the certificate for this fork's own release key, not the inherited upstream certificate.
 
 ## Licences and use
