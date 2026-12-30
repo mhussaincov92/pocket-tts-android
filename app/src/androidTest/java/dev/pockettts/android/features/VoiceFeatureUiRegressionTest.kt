@@ -94,7 +94,7 @@ class VoiceFeatureUiRegressionTest {
         compose.waitForIdle()
         assertFalse(app.prefs.showBuiltinVoices)
 
-        compose.onAllNodes(isToggleable()).onFirst().performClick()
+        compose.onAllNodes(isToggleable())[0].performClick()
         compose.waitForIdle()
         assertTrue(app.prefs.showBuiltinVoices)
     }
