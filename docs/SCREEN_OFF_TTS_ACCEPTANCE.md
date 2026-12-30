@@ -66,3 +66,12 @@ Capture the output once while locked and speech is active, then again after spee
 ## Acceptance gate
 
 Do not describe screen-off/lock-screen behaviour as physically verified until the Moto G55 checks above pass. If failure occurs only during the cold first-audio path, investigate the model/voice preparation and first-buffer timing before considering a narrowly scoped wake lock. Any future wake lock must be bounded, cancellation-safe, reference-counted for concurrent requests, and proven to release on every success, error and stop path.
+
+
+## Direct Boot is a separate acceptance target
+
+The checks above cover normal system TTS with the display locked or off after the device has been unlocked. They do **not** test Direct Boot before the first unlock after a restart.
+
+Direct Boot requires an explicit device-protected copy of the selected model and cloned voice data, with the original source recording kept in credential-protected storage. It also requires the TTS service to avoid credential-protected files until unlock. The feature is not implemented and the manifest service is not yet marked `android:directBootAware`. See [DIRECT_BOOT_DESIGN.md](DIRECT_BOOT_DESIGN.md) for the data boundary, runtime requirements and separate acceptance checklist.
+
+In-app Reader lock-screen buttons are also separate: they require a media-session design and are not supplied by the system TTS synthesis callback.
