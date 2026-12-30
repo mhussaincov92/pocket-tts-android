@@ -3,6 +3,7 @@ package dev.pockettts.android.data
 import android.content.Context
 import dev.pockettts.android.audio.AudioDecoder
 import dev.pockettts.core.Audio
+import dev.pockettts.core.BundleConfig
 import dev.pockettts.core.PocketTtsEngine
 import dev.pockettts.core.VoicePrompt
 import dev.pockettts.core.Wav
