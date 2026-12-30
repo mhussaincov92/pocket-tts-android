@@ -161,6 +161,10 @@ The rest of each step is mostly per-op overhead, from about 1,500 small, dynamic
 ops. Performance work in this fork stays focused on the existing Pocket TTS ONNX pipeline and
 measured results on the target phone, rather than adding another model implementation.
 
+## Screen-off and lock-screen TTS
+
+The Android system TTS service uses the platform synthesis playback callback. The expected screen-off behaviour and the physical Moto G55 acceptance checklist are documented in [SCREEN_OFF_TTS_ACCEPTANCE.md](docs/SCREEN_OFF_TTS_ACCEPTANCE.md). Physical-device verification is still required before claiming that every power mode works.
+
 ## Verification
 
 `./gradlew :core:test` checks the Kotlin pipeline against an independent Python / onnxruntime
