@@ -2,9 +2,9 @@ name: CI
 
 on:
   push:
-    branches: [main, "feature/advanced-speech-controls", "work/accessibility-first-voice-controls"]
+    branches: [main, "feature/advanced-speech-controls", "work/accessibility-first-voice-controls", "feature/direct-boot-voice-storage"]
   pull_request:
-    branches: [main, publication/clean-candidate]
+    branches: [main, publication/clean-candidate, "docs/screen-off-tts-acceptance"]
     types: [opened, synchronize, reopened, ready_for_review]
   workflow_dispatch:
 
