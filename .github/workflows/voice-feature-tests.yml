@@ -17,7 +17,7 @@ on:
       - "gradle/libs.versions.toml"
       - ".github/workflows/voice-feature-tests.yml"
   push:
-    branches: [main, "feature/advanced-speech-controls"]
+    branches: [main, "feature/advanced-speech-controls", "work/accessibility-first-voice-controls"]
 
 permissions:
   contents: read

@@ -11,10 +11,10 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Blender
 import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
@@ -27,8 +27,8 @@ import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.StarBorder
 import androidx.compose.material.icons.filled.Stop
-import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -53,22 +53,30 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
 import dev.pockettts.android.PocketApp
+import dev.pockettts.android.audio.PcmPlayer
 import dev.pockettts.android.data.Catalog
+import dev.pockettts.android.data.ReferenceAudioProfile
+import dev.pockettts.core.BundleConfig
+import dev.pockettts.android.data.ReferenceNormalisationMode
 import dev.pockettts.core.PocketTtsEngine
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+import kotlin.math.ceil
 
 enum class CreateMode(val title: String, val icon: ImageVector, val blurb: String) {
-    RECORD("Record", Icons.Default.Mic, "Clone from 1–20 s of your microphone"),
+    RECORD("Record", Icons.Default.Mic, "Clone from 1–60 seconds of your microphone"),
     IMPORT("Import file", Icons.Default.FileOpen, "Clone from an audio file"),
     LIBRARY("Kyutai library", Icons.Default.LibraryMusic, "Editable copy of a built-in voice"),
-    REMIX("Remix", Icons.Default.Tune, "Shift pitch & character of a voice"),
-    BLEND("Blend", Icons.Default.Blender, "Mix two voices together"),
 }
 
 @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
@@ -90,6 +98,7 @@ fun VoicesScreen(app: PocketApp, openModels: () -> Unit) {
     var renaming by remember { mutableStateOf<Pair<String, String>?>(null) }
     var deleting by remember { mutableStateOf<String?>(null) }
     var exportingVoiceId by remember { mutableStateOf<String?>(null) }
+    var showVoiceSettings by rememberSaveable { mutableStateOf(false) }
     val exportBackup = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { uri ->
         val id = exportingVoiceId
         exportingVoiceId = null
@@ -133,6 +142,12 @@ fun VoicesScreen(app: PocketApp, openModels: () -> Unit) {
     }
     val b = bundle!!
     val spec = Catalog.bundle(b)!!
+    val processingOptions = remember(prefsRev, b) { app.voiceSettings.referenceProcessingOptions() }
+    val modelFrameRate = remember(b) {
+        runCatching { BundleConfig.load(File(app.models.dir(b), "bundle.json")).frameRate }.getOrDefault(12.5)
+    }
+    val conditioningFrames = app.voiceSettings.conditioningMaxFrames(b, modelFrameRate)
+    val conditioningCacheEnabled = remember(prefsRev, b) { app.voiceSettings.conditioningCacheEnabled(b) }
     val custom = remember(rev) { app.voices.customMetas() }
     val defaultVoice = remember(b, rev, prefsRev) { app.engines.resolveVoice(b, null) }
     val showBuiltins = remember(prefsRev) { app.prefs.showBuiltinVoices }
@@ -156,11 +171,220 @@ fun VoicesScreen(app: PocketApp, openModels: () -> Unit) {
     LazyColumn(Modifier.fillMaxSize(), contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp)) {
         item {
             Picker("Model", installed, installed.first { it.id == b }, { it.title }, { bundle = it.id })
-            message?.let { Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(top = 8.dp)) }
+            message?.let {
+                Text(
+                    it,
+                    style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.padding(top = 8.dp).semantics { liveRegion = LiveRegionMode.Polite },
+                )
+            }
             OutlinedButton(
                 onClick = { importBackup.launch(arrayOf("application/zip", "application/octet-stream")) },
                 enabled = busyKey == null,
             ) { Text("Import voice backup") }
+
+            TextButton(onClick = { showVoiceSettings = !showVoiceSettings }) {
+                Text(if (showVoiceSettings) "Hide voice preparation and conditioning settings" else "Voice preparation and conditioning settings")
+            }
+            if (showVoiceSettings) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    Text("Voice preparation", style = MaterialTheme.typography.titleSmall)
+                    Text(
+                        "These choices are shared by all models because a saved voice has one prepared reference recording. They are used for new voices. Changing them does not alter a voice already saved: choose Reprocess from preserved original recording on that voice to make a new prepared copy. Your original recording is kept separately. The app always converts audio to the mono 24 kHz format required by the model.",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        listOf(ReferenceAudioProfile.ORIGINAL, ReferenceAudioProfile.CLEAN, ReferenceAudioProfile.ENHANCED).forEach { profile ->
+                            TextButton(onClick = {
+                                app.voiceSettings.setReferenceProcessingOptions(processingOptions.withProfile(profile))
+                            }) { Text(if (processingOptions.profile == profile) "Selected: ${profile.name.lowercase()}" else profile.name.lowercase().replaceFirstChar { it.uppercase() }) }
+                        }
+                    }
+                    if (processingOptions.profile == ReferenceAudioProfile.CUSTOM) {
+                        Text("Custom settings: one or more options have been changed since the last profile was selected.", style = MaterialTheme.typography.bodySmall)
+                    }
+                    Text(
+                        "Original skips optional cleanup. Clean trims long silence and normalises level. Enhanced also applies a simple noise gate and gentle filtering/compression. Profiles are starting points; every option below remains editable.",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                    LabeledSlider(
+                        "Maximum reference duration",
+                        processingOptions.maxReferenceSeconds.toFloat(), 1f..60f,
+                        { "%.1f seconds".format(it) },
+                        { value -> app.voiceSettings.setReferenceProcessingOptions(processingOptions.copy(profile = ReferenceAudioProfile.CUSTOM, maxReferenceSeconds = value.toDouble())) },
+                        help = "The app keeps no more than this much reference audio before voice conditioning.",
+                    )
+                    VoiceSettingsToggle(
+                        "Trim silence at the beginning and end",
+                        "Removes long quiet lead-in and tail sections. It does not cut short pauses inside speech.",
+                        processingOptions.trimSilence,
+                        "Trim quiet sections from voice reference audio",
+                    ) { app.voiceSettings.setReferenceProcessingOptions(processingOptions.copy(profile = ReferenceAudioProfile.CUSTOM, trimSilence = it)) }
+                    if (processingOptions.trimSilence) {
+                        LabeledSlider(
+                            "Silence detection threshold", processingOptions.silenceThresholdDb, -65f..-25f,
+                            { "%.0f dBFS".format(it) },
+                            { app.voiceSettings.setReferenceProcessingOptions(processingOptions.copy(profile = ReferenceAudioProfile.CUSTOM, silenceThresholdDb = it)) },
+                            help = "A higher threshold treats more quiet sound as silence. If the beginning of a quiet voice disappears, lower the threshold.",
+                        )
+                        LabeledSlider(
+                            "Minimum silence before trimming", processingOptions.minimumSilenceMs.toFloat(), 0f..1000f,
+                            { "${it.toInt()} milliseconds" },
+                            { app.voiceSettings.setReferenceProcessingOptions(processingOptions.copy(profile = ReferenceAudioProfile.CUSTOM, minimumSilenceMs = it.toInt())) },
+                            help = "A quiet section must last at least this long before it can be removed from an edge.",
+                        )
+                        LabeledSlider(
+                            "Keep padding around speech", processingOptions.retainedPaddingMs.toFloat(), 0f..500f,
+                            { "${it.toInt()} milliseconds" },
+                            { app.voiceSettings.setReferenceProcessingOptions(processingOptions.copy(profile = ReferenceAudioProfile.CUSTOM, retainedPaddingMs = it.toInt())) },
+                            help = "Keeps a little quiet audio before and after the voice so word beginnings and endings are not clipped.",
+                        )
+                    }
+                    VoiceSettingsToggle(
+                        "Normalise recording level",
+                        "Makes the recording louder or quieter so the model receives a more consistent level. Turn it off to keep the source level.",
+                        processingOptions.normalise,
+                        "Normalise voice reference recording level",
+                    ) { app.voiceSettings.setReferenceProcessingOptions(processingOptions.copy(profile = ReferenceAudioProfile.CUSTOM, normalise = it)) }
+                    if (processingOptions.normalise) {
+                        TextButton(onClick = {
+                            val next = if (processingOptions.normalisationMode.name == "PEAK")
+                                ReferenceNormalisationMode.AVERAGE
+                            else ReferenceNormalisationMode.PEAK
+                            app.voiceSettings.setReferenceProcessingOptions(processingOptions.copy(profile = ReferenceAudioProfile.CUSTOM, normalisationMode = next))
+                        }) {
+                            Text("Level matching: ${processingOptions.normalisationMode.name.lowercase().replaceFirstChar { it.uppercase() }}")
+                        }
+                        Text(
+                            if (processingOptions.normalisationMode.name == "PEAK")
+                                "Peak mode sets the loudest point to a safe level. It is simple and predictable."
+                            else "Average mode tries to bring the overall level closer to a target while avoiding clipping. It is not a broadcast loudness standard.",
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
+                    VoiceSettingsToggle(
+                        "Reduce quiet background noise",
+                        "Uses a lightweight noise gate to turn down very quiet sections. It is not studio-quality noise removal and can soften quiet syllables if set too strongly.",
+                        processingOptions.noiseReductionEnabled,
+                        "Reduce quiet background noise in the voice reference",
+                        testTag = "reference-noise-reduction-toggle",
+                    ) { app.voiceSettings.setReferenceProcessingOptions(processingOptions.copy(profile = ReferenceAudioProfile.CUSTOM, noiseReductionEnabled = it)) }
+                    if (processingOptions.noiseReductionEnabled) {
+                        LabeledSlider(
+                            "Noise reduction strength", processingOptions.noiseReductionStrength, 0f..1f,
+                            { "%.2f".format(it) },
+                            { app.voiceSettings.setReferenceProcessingOptions(processingOptions.copy(profile = ReferenceAudioProfile.CUSTOM, noiseReductionStrength = it)) },
+                            help = "Start gently. Stronger settings can remove quiet parts of a person's voice as well as background noise.",
+                        )
+                    }
+                    VoiceSettingsToggle(
+                        "Light voice enhancement",
+                        "Reduces some low rumble and gently evens out loud peaks. It can change the tone of the recording; turn it off for the most natural result.",
+                        processingOptions.enhancementEnabled,
+                        "Apply light filtering and compression to the voice reference",
+                    ) { app.voiceSettings.setReferenceProcessingOptions(processingOptions.copy(profile = ReferenceAudioProfile.CUSTOM, enhancementEnabled = it)) }
+                    if (processingOptions.enhancementEnabled) {
+                        LabeledSlider(
+                            "Enhancement strength", processingOptions.enhancementStrength, 0f..1f,
+                            { "%.2f".format(it) },
+                            { app.voiceSettings.setReferenceProcessingOptions(processingOptions.copy(profile = ReferenceAudioProfile.CUSTOM, enhancementStrength = it)) },
+                            help = "Higher values apply stronger rumble filtering and peak compression.",
+                        )
+                    }
+
+                    HorizontalDivider()
+                    if (spec.canClone) {
+                    Text("Voice conditioning", style = MaterialTheme.typography.titleSmall)
+                    var conditioningSecondsText by remember(b) {
+                        mutableStateOf(app.voiceSettings.conditioningMaxSeconds(b).toString())
+                    }
+                    val pendingConditioningSeconds = conditioningSecondsText.toDoubleOrNull()
+                        ?.takeIf { it in 1.0..60.0 }
+                    val displayedConditioningFrames =
+                        ceil((pendingConditioningSeconds ?: app.voiceSettings.conditioningMaxSeconds(b)) * modelFrameRate).toInt()
+                    OutlinedTextField(
+                        value = conditioningSecondsText,
+                        onValueChange = { raw ->
+                            if (raw.matches(Regex("""\d*(\.\d*)?"""))) conditioningSecondsText = raw
+                        },
+                        label = { Text("Maximum conditioning duration in seconds") },
+                        supportingText = {
+                            Text("The speaker encoder uses at most this much audio, up to 60 seconds. This model runs at ${"%.2f".format(modelFrameRate)} frames per second. The entered limit is about $displayedConditioningFrames frames. Longer references do not automatically mean better voice matching; clean, steady speech matters more.")
+                        },
+                        isError = pendingConditioningSeconds == null,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth().testTag("conditioning-max-seconds"),
+                    )
+                    Button(
+                        modifier = Modifier.testTag("apply-conditioning-limit"),
+                        onClick = {
+                            val seconds = pendingConditioningSeconds ?: return@Button
+                            busyKey = "conditioning-limit-$b"
+                            message = "Updating this model's conditioning limit. Speech using this model will stop before its cache is replaced."
+                            scope.launch {
+                                try {
+                                    withContext(Dispatchers.IO) {
+                                        app.engines.withBundleMaintenance(b) {
+                                            app.voiceSettings.setConditioningMaxSeconds(b, seconds)
+                                            app.conditioning.clearModelCache(b)
+                                            app.engines.release(b)
+                                        }
+                                    }
+                                    message = "Conditioning limit saved. The model will use the new limit the next time it loads."
+                                } catch (e: Throwable) {
+                                    message = "Could not update the conditioning limit: ${e.message}"
+                                } finally {
+                                    busyKey = null
+                                }
+                            }
+                        },
+                        enabled = pendingConditioningSeconds != null &&
+                            pendingConditioningSeconds != app.voiceSettings.conditioningMaxSeconds(b) &&
+                            busyKey == null,
+                    ) { Text("Apply conditioning limit") }
+                    VoiceSettingsToggle(
+                        "Save and reuse speaker embeddings",
+                        "When on, the app saves the model-specific voice representation on this phone so it can load faster next time. When off, it rebuilds the representation when needed and does not keep the reusable tensor file.",
+                        conditioningCacheEnabled,
+                        "Save and reuse speaker embedding cache for this model",
+                        testTag = "conditioning-cache-toggle",
+                    ) { enabled ->
+                        busyKey = "conditioning-cache-$b"
+                        message = "Updating the model's speaker-embedding cache setting."
+                        scope.launch {
+                            try {
+                                withContext(Dispatchers.IO) {
+                                    app.engines.withBundleMaintenance(b) {
+                                        app.voiceSettings.setConditioningCacheEnabled(b, enabled)
+                                        if (!enabled) app.conditioning.clearModelCache(b, preserveMetadata = true)
+                                        app.engines.release(b)
+                                    }
+                                }
+                                message = if (enabled) {
+                                    "Speaker-embedding caching is enabled for this model."
+                                } else {
+                                    "Speaker-embedding caching is disabled for this model. Saved tensor files for this model were removed."
+                                }
+                            } catch (e: Throwable) {
+                                message = "Could not update speaker-embedding caching: ${e.message}"
+                            } finally {
+                                busyKey = null
+                            }
+                        }
+                    }
+                    Text(
+                        "A speaker embedding belongs to one model. Changing the source recording, processing recipe, model export or conditioning limit makes the old embedding stale and it must be rebuilt. The original voice recording is kept once; reprocessing it changes the prepared reference for every model and removes the old cached embeddings for all models.",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                    } else {
+                        Text(
+                            "This model does not include a voice encoder, so it cannot create or condition cloned voices. Reference preparation preferences above are shared and will be ready when you switch to a model that supports voice cloning.",
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
+                }
+            }
             if (spec.canClone) {
                 SectionTitle("Create a voice")
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -173,7 +397,7 @@ fun VoicesScreen(app: PocketApp, openModels: () -> Unit) {
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 SectionTitle("Your voices")
-                if (custom.isEmpty()) Text("None yet — record, import, remix or blend one above.", style = MaterialTheme.typography.bodyMedium)
+                if (custom.isEmpty()) Text("None yet — record, import an audio file, or clone a Kyutai voice above.", style = MaterialTheme.typography.bodyMedium)
             } else {
                 Text(
                     if (showBuiltins) "This model has no voice encoder, so it can only use its preset voices. The star marks the voice Android uses."
@@ -194,10 +418,47 @@ fun VoicesScreen(app: PocketApp, openModels: () -> Unit) {
             ListItem(
                 headlineContent = { Text(m.name) },
                 supportingContent = {
-                    Text(
-                        if (spec.canClone) app.voices.voicesFor(b).firstOrNull { it.id == id }?.subtitle ?: ""
-                        else "Saved voice · cloning unavailable for this model",
-                    )
+                    Column {
+                        Text(
+                            if (spec.canClone) app.voices.voicesFor(b).firstOrNull { it.id == id }?.subtitle ?: ""
+                            else "Saved voice · cloning unavailable for this model",
+                        )
+                        if (!app.voices.originalRecordingFile(m.id).isFile) {
+                            Text(
+                                "This older saved voice has no preserved original recording. Its reference cannot be reprocessed, but it can still be used and its speaker embedding can be rebuilt.",
+                                style = MaterialTheme.typography.bodySmall,
+                            )
+                        }
+                        if (spec.canClone) {
+                            val savedModels = app.conditioning.cachedModelIds(m.id)
+                                .map { modelId -> Catalog.bundle(modelId)?.title ?: modelId }
+                            if (savedModels.isNotEmpty()) {
+                                Text(
+                                    "Saved model-specific embeddings: ${savedModels.joinToString(", ")}.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                )
+                            }
+                            val info = app.conditioning.info(m.id, b)
+                            if (info != null) {
+                                Text(
+                                    "Last conditioning for ${spec.title}: ${info.embeddingFrames} frames, %.1f seconds used".format(info.inputDurationSeconds) +
+                                        if (b in app.conditioning.cachedModelIds(m.id)) " · saved on this phone" else " · not saved to disk",
+                                    style = MaterialTheme.typography.bodySmall,
+                                )
+                            } else {
+                                Text(
+                                    if (b in app.conditioning.cachedModelIds(m.id)) "Saved embedding for ${spec.title} will be checked and rebuilt if its source or model has changed."
+                                    else "No reusable embedding for ${spec.title} yet; it will be built when this voice is first used.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                )
+                            }
+                        } else {
+                            Text(
+                                "Speaker embeddings are not available in ${spec.title}. Switch to a model with voice cloning to build a model-specific embedding.",
+                                style = MaterialTheme.typography.bodySmall,
+                            )
+                        }
+                    }
                 },
                 leadingContent = {
                     if (spec.canClone) StarButton(defaultVoice == id) { app.prefs.setDefaultVoice(b, id) }
@@ -214,6 +475,88 @@ fun VoicesScreen(app: PocketApp, openModels: () -> Unit) {
                                 val safeName = m.name.replace(Regex("[^A-Za-z0-9_-]"), "_").ifBlank { "PocketVoice" }
                                 exportBackup.launch("$safeName.pocketvoice")
                             })
+                            DropdownMenuItem(
+                                text = {
+                                    Column {
+                                        Text("Play original recording")
+                                        Text("Hear the decoded source before Pocket TTS reference processing.", style = MaterialTheme.typography.bodySmall)
+                                    }
+                                },
+                                enabled = app.voices.originalRecordingFile(m.id).isFile,
+                                onClick = {
+                                    menu = false
+                                    scope.launch(Dispatchers.Default) {
+                                        runCatching { app.voices.originalRecordingAudio(m.id)?.let { PcmPlayer.playBlocking(it) } }
+                                            .onFailure { message = "Original preview failed: ${it.message}" }
+                                    }
+                                },
+                            )
+                            DropdownMenuItem(
+                                text = {
+                                    Column {
+                                        Text("Play processed reference")
+                                        Text("Hear the prepared copy used to build this model's speaker embedding.", style = MaterialTheme.typography.bodySmall)
+                                    }
+                                },
+                                onClick = {
+                                    menu = false
+                                    scope.launch(Dispatchers.Default) {
+                                        runCatching { PcmPlayer.playBlocking(app.voices.referenceAudio(m.id)) }
+                                            .onFailure { message = "Reference preview failed: ${it.message}" }
+                                    }
+                                },
+                            )
+                            DropdownMenuItem(
+                                text = {
+                                    Column {
+                                        Text("Rebuild speaker embedding")
+                                        Text("Recreates the speaker representation for ${spec.title} and refreshes the in-memory copy used during speech.", style = MaterialTheme.typography.bodySmall)
+                                    }
+                                },
+                                enabled = spec.canClone,
+                                onClick = {
+                                    menu = false
+                                    busyKey = id
+                                    message = "Rebuilding the speaker representation for ${spec.title}. If this voice is speaking, that utterance will stop before its cache is refreshed."
+                                    scope.launch {
+                                        try {
+                                            withContext(Dispatchers.IO) { app.engines.recondition(b, id) }
+                                            val info = app.conditioning.info(m.id, b)
+                                            message = if (info != null)
+                                                "Rebuilt for ${spec.title}: ${info.embeddingFrames} frames from %.1f seconds of audio.".format(info.inputDurationSeconds)
+                                            else "Speaker embedding rebuilt for ${b}."
+                                        } catch (e: Throwable) {
+                                            message = "Rebuild failed: ${e.message}"
+                                        } finally { busyKey = null }
+                                    }
+                                },
+                            )
+                            DropdownMenuItem(
+                                text = {
+                                    Column {
+                                        Text("Reprocess from preserved original recording")
+                                        Text("Applies the current cleanup settings to a new copy, keeps the original unchanged, and removes stale model embeddings.", style = MaterialTheme.typography.bodySmall)
+                                    }
+                                },
+                                enabled = app.voices.originalRecordingFile(m.id).isFile,
+                                onClick = {
+                                    menu = false
+                                    busyKey = "reprocess-$id"
+                                    message = "Reprocessing the preserved original recording for ${m.name}. If this voice is speaking, that utterance will stop before its reference is replaced."
+                                    scope.launch {
+                                        try {
+                                            val result = withContext(Dispatchers.IO) {
+                                                app.engines.withVoiceMaintenance(id) {
+                                                    app.conditioning.reprocessFromOriginal(m.id, processingOptions)
+                                                }
+                                            }
+                                            message = "Reference reprocessed. ${"%.1f".format(result.retainedDurationSeconds)} seconds retained. Old embeddings for every model were removed and will be rebuilt when each model next needs this voice."
+                                        } catch (e: Throwable) {
+                                            message = "Reprocessing failed: ${e.message}"
+                                        } finally { busyKey = null }
+                                    }
+                                },
+                            )
                             DropdownMenuItem(text = { Text("Share reference clip") }, leadingIcon = { Icon(Icons.Default.Share, null) }, onClick = {
                                 menu = false
                                 val dir = File(ctx.cacheDir, "exports").apply { mkdirs() }
@@ -284,10 +627,52 @@ fun VoicesScreen(app: PocketApp, openModels: () -> Unit) {
             onDismissRequest = { deleting = null },
             title = { Text("Delete ${app.voices.displayName("c:$id")}?") },
             text = { Text("The reference recording and its embeddings are removed from this phone. This cannot be undone.") },
-            confirmButton = { TextButton(onClick = { app.engines.forgetVoice("c:$id"); app.voices.deleteCustom(id); deleting = null }) { Text("Delete") } },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        deleting = null
+                        busyKey = "delete-$id"
+                        message = "Deleting ${app.voices.displayName("c:$id")} after any active speech using that voice has stopped."
+                        scope.launch {
+                            try {
+                                withContext(Dispatchers.IO) {
+                                    app.engines.withVoiceMaintenance("c:$id") {
+                                        app.voices.deleteCustom(id)
+                                    }
+                                }
+                                message = "Voice deleted."
+                            } catch (e: Throwable) {
+                                message = "Could not safely delete this voice: ${e.message}"
+                            } finally {
+                                busyKey = null
+                            }
+                        }
+                    },
+                ) { Text("Delete") }
+            },
             dismissButton = { TextButton(onClick = { deleting = null }) { Text("Cancel") } },
         )
     }
+}
+
+
+@Composable
+private fun VoiceSettingsToggle(
+    title: String,
+    explanation: String,
+    checked: Boolean,
+    accessibleName: String,
+    testTag: String? = null,
+    onCheckedChange: (Boolean) -> Unit,
+) {
+    AccessibleSwitchRow(
+        title = title,
+        description = explanation,
+        checked = checked,
+        accessibleDescription = "$accessibleName. $explanation",
+        onCheckedChange = onCheckedChange,
+        testTag = testTag,
+    )
 }
 
 @Composable

@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main, "feature/advanced-speech-controls"]
+    branches: [main, "feature/advanced-speech-controls", "work/accessibility-first-voice-controls"]
   pull_request:
     branches: [main, publication/clean-candidate]
     types: [opened, synchronize, reopened, ready_for_review]

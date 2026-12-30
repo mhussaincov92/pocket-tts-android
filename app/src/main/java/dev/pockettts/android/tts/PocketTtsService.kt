@@ -17,12 +17,143 @@ import java.util.Locale
 import kotlin.concurrent.thread
 
 /**
+ * Makes the Android callback terminal exactly once. The framework requires done() after either
+ * successful synthesis or an error, including failures detected before audio has started.
+ */
+internal class SynthesisCallbackCompletion(private val callback: SynthesisCallback) {
+    private var finished = false
+
+    fun finish() {
+        if (finished) return
+        finished = true
+        callback.done()
+    }
+
+    fun fail(errorCode: Int) {
+        if (finished) return
+        try {
+            callback.error(errorCode)
+        } finally {
+            finish()
+        }
+    }
+}
+
+/**
+ * Captures a stop request even when it races with publishing the next synthesis token.
+ * onStop() advances the generation; a request that began before that stop cancels itself
+ * immediately after its token becomes visible.
+ */
+internal class SynthesisStopGate {
+    private var generation = 0L
+    private val activeTokens = LinkedHashSet<PocketTtsEngine.CancelToken>()
+
+    @Synchronized
+    fun snapshot(): Long = generation
+
+    /**
+     * Checks the request generation and records its token under the same lock used by stop().
+     * A stop therefore cannot miss a token being published or let an older request publish one
+     * after the stop. Tokens are service-scoped so onStop never cancels app-only Speak requests.
+     */
+    @Synchronized
+    fun startIfCurrent(
+        snapshot: Long,
+        createToken: () -> PocketTtsEngine.CancelToken,
+    ): PocketTtsEngine.CancelToken? {
+        if (generation != snapshot) return null
+        return createToken().also { activeTokens.add(it) }
+    }
+
+    @Synchronized
+    fun stop() {
+        generation += 1
+        activeTokens.forEach(PocketTtsEngine.CancelToken::cancel)
+    }
+
+    @Synchronized
+    fun finish(token: PocketTtsEngine.CancelToken) {
+        activeTokens.remove(token)
+    }
+}
+
+/** Thrown when Android rejects an audio packet for an output reason rather than stopping it. */
+internal class SynthesisOutputException(
+    message: String = "Android rejected a synthesized audio buffer.",
+) : IllegalStateException(message)
+
+/** A failure in the service-side audio conversion/filter callback, not a user stop. */
+internal class SynthesisAudioProcessingException(cause: Throwable) :
+    IllegalStateException("Failed to process synthesized audio.", cause)
+
+/**
+ * Runs service-side PCM processing and delivery as one guarded callback. The core engine waits
+ * for its latent producer before returning; cancel first on callback failure so it does not keep
+ * generating audio that the service can no longer consume.
+ */
+internal fun processAndDeliverSynthesisChunk(
+    token: PocketTtsEngine.CancelToken,
+    pcm: FloatArray,
+    process: (FloatArray) -> FloatArray,
+    deliver: (FloatArray) -> Unit,
+) {
+    try {
+        deliver(process(pcm))
+    } catch (failure: Throwable) {
+        token.cancel()
+        if (failure is SynthesisOutputException) throw failure
+        throw SynthesisAudioProcessingException(failure)
+    }
+}
+
+internal fun synthesisErrorCode(error: Throwable, tokenCancelled: Boolean): Int? =
+    when {
+        // Output failures cancel generation to release the model producer, but must still reach
+        // Android as ERROR_OUTPUT rather than being mistaken for an ordinary user stop.
+        error is SynthesisOutputException -> TextToSpeech.ERROR_OUTPUT
+        // Processing failures also cancel the token to stop the producer, but remain errors.
+        error is SynthesisAudioProcessingException -> TextToSpeech.ERROR_SYNTHESIS
+        tokenCancelled -> null
+        else -> TextToSpeech.ERROR_SYNTHESIS
+    }
+
+/** Delivers PCM bytes in framework-sized packets, preserving the distinction between stop and error. */
+internal fun deliverSynthesisBytes(
+    callback: SynthesisCallback,
+    token: PocketTtsEngine.CancelToken,
+    bytes: ByteArray,
+    maxBufferSize: Int,
+) {
+    if (maxBufferSize <= 0) {
+        token.cancel()
+        throw SynthesisOutputException("Android supplied an invalid TTS audio buffer size.")
+    }
+    var offset = 0
+    while (offset < bytes.size && !token.isCancelled) {
+        val length = minOf(maxBufferSize, bytes.size - offset)
+        when (callback.audioAvailable(bytes, offset, length)) {
+            TextToSpeech.SUCCESS -> offset += length
+            TextToSpeech.STOPPED -> {
+                token.cancel()
+                return
+            }
+            else -> {
+                // The core engine waits for its producer thread to finish before returning from
+                // synthesis. Cancel first, otherwise a broken audio sink can leave generation running.
+                token.cancel()
+                throw SynthesisOutputException("Android rejected a synthesized audio buffer.")
+            }
+        }
+    }
+}
+
+/**
  * The Android text-to-speech engine. Screen readers (TalkBack, Jieshuo, Commentary...), e-book
  * readers and any app using [TextToSpeech] reach Pocket TTS through this service.
  */
 class PocketTtsService : TextToSpeechService() {
     private val app get() = application as PocketApp
-    @Volatile private var job: PocketTtsEngine.CancelToken? = null
+    private val stopGate = SynthesisStopGate()
     @Volatile private var language = arrayOf("eng", "USA", "")
 
     override fun onCreate() {
@@ -33,7 +164,7 @@ class PocketTtsService : TextToSpeechService() {
             runCatching {
                 val b = bundleFor(loc.isO3Language) ?: app.models.installed().firstOrNull()?.id ?: return@thread
                 val v = app.engines.resolveVoice(b, null) ?: return@thread
-                app.engines.voice(b, v)
+                app.engines.warmVoice(b, v)
             }.onFailure { Log.w(TAG, "warm-up failed", it) }
         }
     }
@@ -121,60 +252,95 @@ class PocketTtsService : TextToSpeechService() {
     private fun warm(bundle: String, voice: String?) {
         if (voice == null) return
         thread(name = "pocket-tts-load", isDaemon = true) {
-            runCatching { app.engines.voice(bundle, voice) }.onFailure { Log.w(TAG, "load failed", it) }
+            runCatching { app.engines.warmVoice(bundle, voice) }.onFailure { Log.w(TAG, "load failed", it) }
         }
     }
 
     // ------------------------------------------------------------------ synthesis
 
     override fun onStop() {
-        job?.cancel()
+        // Cancel all system-TTS requests, but do not cancel an unrelated app-only Speak request.
+        stopGate.stop()
     }
 
     override fun onSynthesizeText(request: SynthesisRequest, callback: SynthesisCallback) {
-        val text = (request.charSequenceText ?: request.text ?: "").toString()
-        val requested = parseVoiceName(request.voiceName)?.takeIf { app.models.isInstalled(it.first) }
-        val bundle = requested?.first ?: bundleFor(request.language) ?: bundleFor(language[0])
-            ?: app.models.installed().firstOrNull()?.id
-        if (bundle == null) {
-            callback.error(TextToSpeech.ERROR_NOT_INSTALLED_YET)
-            return
-        }
-        val voice = app.engines.resolveVoice(bundle, requested?.second)
-        if (voice == null) {
-            callback.error(TextToSpeech.ERROR_NOT_INSTALLED_YET)
-            return
-        }
-        val token = app.engines.newJob()
-        job = token
-        if (callback.start(24000, AudioFormat.ENCODING_PCM_16BIT, 1) != TextToSpeech.SUCCESS) return
-        if (text.isBlank()) { callback.done(); return }
-
-        val prefs = app.prefs
-        val processor = SpeechRateProcessor(24000).apply {
-            speed = (request.speechRate / 100f) * prefs.systemRateScale
-            pitch = request.pitch / 100f
-        }
-        val params = systemSynthesisParams(prefs, text, processor.speed)
-        val maxBuf = callback.maxBufferSize
-        fun send(pcm: FloatArray) {
-            if (pcm.isEmpty() || token.isCancelled) return
-            val bytes = Wav.toPcm16(pcm)
-            var off = 0
-            while (off < bytes.size) {
-                val n = minOf(maxBuf, bytes.size - off)
-                if (callback.audioAvailable(bytes, off, n) != TextToSpeech.SUCCESS) { token.cancel(); return }
-                off += n
-            }
-        }
+        // Capture before model/voice lookup; onStop() may race with token creation below.
+        val stopGeneration = stopGate.snapshot()
+        val completion = SynthesisCallbackCompletion(callback)
+        var token: PocketTtsEngine.CancelToken? = null
         try {
-            val stats = app.engines.synthesize(bundle, voice, text, params, token) { send(processor.process(it)) }
+            val text = (request.charSequenceText ?: request.text ?: "").toString()
+            val requested = parseVoiceName(request.voiceName)?.takeIf { app.models.isInstalled(it.first) }
+            val bundle = requested?.first ?: bundleFor(request.language) ?: bundleFor(language[0])
+                ?: app.models.installed().firstOrNull()?.id
+            if (bundle == null) {
+                completion.fail(TextToSpeech.ERROR_NOT_INSTALLED_YET)
+                return
+            }
+            val voice = app.engines.resolveVoice(bundle, requested?.second)
+            if (voice == null) {
+                completion.fail(TextToSpeech.ERROR_NOT_INSTALLED_YET)
+                return
+            }
+
+            val activeToken = stopGate.startIfCurrent(stopGeneration) { app.engines.newJob() }
+            if (activeToken == null) {
+                // Android stopped this request while we were resolving its model or voice.
+                completion.finish()
+                return
+            }
+            token = activeToken
+
+            val startResult = callback.start(24000, AudioFormat.ENCODING_PCM_16BIT, 1)
+            if (startResult != TextToSpeech.SUCCESS) {
+                activeToken.cancel()
+                if (startResult == TextToSpeech.ERROR) {
+                    completion.fail(TextToSpeech.ERROR_OUTPUT)
+                } else {
+                    // STOPPED means the client no longer needs this utterance, not that synthesis failed.
+                    completion.finish()
+                }
+                return
+            }
+            if (text.isBlank()) {
+                completion.finish()
+                return
+            }
+
+            val prefs = app.prefs
+            val processor = SpeechRateProcessor(24000).apply {
+                speed = (request.speechRate / 100f) * prefs.systemRateScale
+                pitch = request.pitch / 100f
+            }
+            val params = systemSynthesisParams(prefs, text, processor.speed)
+            val maxBuf = callback.maxBufferSize
+            if (maxBuf <= 0) {
+                activeToken.cancel()
+                throw SynthesisOutputException("Android supplied an invalid TTS audio buffer size.")
+            }
+
+            fun send(pcm: FloatArray) {
+                if (pcm.isEmpty() || activeToken.isCancelled) return
+                deliverSynthesisBytes(callback, activeToken, Wav.toPcm16(pcm), maxBuf)
+            }
+
+            val stats = app.engines.synthesize(bundle, voice, text, params, activeToken) { pcm ->
+                processAndDeliverSynthesisChunk(activeToken, pcm, processor::process, ::send)
+            }
             send(processor.flush())
-            if (Log.isLoggable(TAG, Log.DEBUG)) Log.d(TAG, "'${text.take(40)}' $stats")
-            if (!token.isCancelled) callback.done()
+            // Utterance text can contain private screen content; never include it in logs.
+            if (Log.isLoggable(TAG, Log.DEBUG)) Log.d(TAG, "Synthesis completed: $stats")
+            // The framework needs a terminal callback even when onStop() cancelled this request.
+            completion.finish()
         } catch (t: Throwable) {
-            Log.e(TAG, "synthesis failed", t)
-            if (!token.isCancelled) callback.error(TextToSpeech.ERROR_SYNTHESIS)
+            val errorCode = synthesisErrorCode(t, token?.isCancelled == true)
+            when (errorCode) {
+                TextToSpeech.ERROR_OUTPUT -> Log.e(TAG, "audio output failed", t)
+                TextToSpeech.ERROR_SYNTHESIS -> Log.e(TAG, "synthesis failed", t)
+            }
+            if (errorCode != null) completion.fail(errorCode) else completion.finish()
+        } finally {
+            token?.let(stopGate::finish)
         }
     }
 
