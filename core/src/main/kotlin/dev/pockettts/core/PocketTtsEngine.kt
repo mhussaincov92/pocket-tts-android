@@ -233,11 +233,18 @@ class PocketTtsEngine(val bundleDir: File, val options: EngineOptions = EngineOp
         lmMain = session(patchedLm(modelFile("flow_lm_main", lmCandidates())), options.lmThreads)
         lmFlow = session(modelFile("flow_lm_flow"), 1)
         decoder = session(modelFile("mimi_decoder", allowInt8 = options.decoderPrecision == EngineOptions.Precision.INT8), options.decoderThreads, options.decoderXnnpack)
-        kvCacheLength = declaredKvLength(lmMain)
+        val declaredCacheLength = declaredKvLength(lmMain)
+        kvCacheLength = if (nativeKv == Int.MAX_VALUE) options.kvCacheLength else declaredCacheLength
         lmState = if (config.flowLmState.isNotEmpty()) config.flowLmState.map { e ->
-            if (kvCacheLength != nativeKv && e.shape.any { it == nativeKv.toLong() })
-                e.copy(shape = LongArray(e.shape.size) { i -> if (e.shape[i] == nativeKv.toLong()) kvCacheLength.toLong() else e.shape[i] })
-            else e
+            val cacheDimension = e.shape.getOrNull(2)
+            val dynamicCache = e.key == "cache" && cacheDimension != null && cacheDimension <= 0L
+            val resizeFixedCache = e.key == "cache" && nativeKv != Int.MAX_VALUE &&
+                kvCacheLength != nativeKv && cacheDimension == nativeKv.toLong()
+            if (dynamicCache || resizeFixedCache) {
+                e.copy(shape = LongArray(e.shape.size) { i ->
+                    if (i == 2) kvCacheLength.toLong() else e.shape[i]
+                })
+            } else e
         } else inferStates(lmMain)
         mimiStateList = config.mimiState.ifEmpty { inferStates(decoder) }
         lmInit = lmState.map { createFilled(it) }.toTypedArray()
@@ -282,11 +289,16 @@ class PocketTtsEngine(val bundleDir: File, val options: EngineOptions = EngineOp
         return file
     }
 
-    /** KV cache length the loaded transformer graph declares (largest dim of its first cache state). */
+    /** KV cache length on the loaded graph; dynamic exports use the caller-selected allocation. */
     private fun declaredKvLength(s: OrtSession): Int {
-        val cache = s.inputInfo.values.map { it.info }.filterIsInstance<ai.onnxruntime.TensorInfo>()
-            .firstOrNull { it.shape.size >= 4 && (it.type == OnnxJavaType.FLOAT || it.type == OnnxJavaType.FLOAT16) }
-        return cache?.shape?.max()?.toInt()?.takeIf { it > 0 } ?: nativeKv
+        val tensorInfos = s.inputInfo.values.map { it.info }.filterIsInstance<ai.onnxruntime.TensorInfo>()
+        val cache = s.inputInfo.entries.firstOrNull { it.key.startsWith("state_cache_") }
+            ?.value?.info as? ai.onnxruntime.TensorInfo
+            ?: tensorInfos.firstOrNull { info ->
+                info.shape.size >= 5 && info.shape.firstOrNull() == 2L &&
+                    (info.type == OnnxJavaType.FLOAT || info.type == OnnxJavaType.FLOAT16)
+            }
+        return cache?.shape?.getOrNull(2)?.toInt()?.takeIf { it > 0 } ?: nativeKv
     }
 
     private fun lmCandidates(): List<String> = when (options.precision) {
@@ -763,14 +775,15 @@ class PocketTtsEngine(val bundleDir: File, val options: EngineOptions = EngineOp
     ) {
         val ids = tokenizer.encode(chunk.text)
         if (ids.isEmpty()) return
-        val framesAfterEos = params.framesAfterEos ?: config.recommendedFramesAfterEos ?: (chunk.framesAfterEosGuess + 2)
+        val framesAfterEos = params.framesAfterEos ?: config.framesAfterEosFor(chunk.text)
+            ?: (chunk.framesAfterEosGuess + 2)
         val room = kvCacheLength - voice.promptFrames - ids.size - 2
         val maxFrames = min(ceil((ids.size / 3.0 + 2.0) * config.frameRate).toInt(), room)
         val rng = params.seed?.let { Random(it) } ?: Random()
         val std = sqrt(max(0f, params.temperature).toDouble())
         val lsd = params.lsdSteps ?: config.lsdSteps ?: 1L
         val eosThreshold = params.eosThreshold ?: config.eosThreshold ?: -4f
-        val dt = 1f / lsd.toFloat()
+        val dt = if (config.flowType == FlowType.LSD) 1f / lsd.toFloat() else 0f
         val latentDim = config.latentDim
 
         val tokenT = OnnxTensor.createTensor(env, LongBuffer.wrap(LongArray(ids.size) { ids[it].toLong() }), longArrayOf(1, ids.size.toLong()))
@@ -801,27 +814,51 @@ class PocketTtsEngine(val bundleDir: File, val options: EngineOptions = EngineOp
                         params.noiseClamp?.let { c -> v = v.coerceIn(-c, c) }
                         x[i] = v
                     }
-                    for (k in 0L until lsd) {
-                        // Keep sampler memory constant even when an advanced user requests a
-                        // very large step count. Each step still costs one ONNX flow invocation.
-                        if (cancel.isCancelled) return
-                        val interval = LsdStepSchedule.interval(k, lsd)
-                        floatTensor(floatArrayOf(interval.start), 1, 1).use { s ->
-                            floatTensor(floatArrayOf(interval.end), 1, 1).use { t ->
-                                floatTensor(x, 1, latentDim.toLong()).use { xt ->
-                                    val tf = System.nanoTime()
-                                    lmFlow.run(mapOf("c" to out.conditioning, "s" to s, "t" to t, "x" to xt)).use { r ->
-                                        flowNs.addAndGet(System.nanoTime() - tf)
-                                        val v = (r.get(0) as OnnxTensor).floatBuffer
-                                        for (i in 0 until latentDim) x[i] += v.get(i) * dt
+                    val sampled = when (config.flowType) {
+                        FlowType.DRIFTING -> {
+                            // Drifting checkpoints take one noise tensor (already scaled by
+                            // sqrt(temperature)) and return the latent directly. They do not
+                            // accept the LSD sampler's start/end time inputs.
+                            if (cancel.isCancelled) return
+                            floatTensor(x, 1, latentDim.toLong()).use { noise ->
+                                val tf = System.nanoTime()
+                                lmFlow.run(mapOf("c" to out.conditioning, "x" to noise)).use { result ->
+                                    flowNs.addAndGet(System.nanoTime() - tf)
+                                    val latent = (result.get("latent").orElse(null)
+                                        ?: result.get(0)) as OnnxTensor
+                                    val values = latent.floats()
+                                    require(values.size == latentDim) {
+                                        "The drifting sampler returned ${values.size} values; expected $latentDim."
                                     }
+                                    values
                                 }
                             }
                         }
+                        FlowType.LSD -> {
+                            for (k in 0L until lsd) {
+                                // Keep sampler memory constant even when an advanced user requests a
+                                // very large step count. Each step still costs one ONNX flow invocation.
+                                if (cancel.isCancelled) return
+                                val interval = LsdStepSchedule.interval(k, lsd)
+                                floatTensor(floatArrayOf(interval.start), 1, 1).use { s ->
+                                    floatTensor(floatArrayOf(interval.end), 1, 1).use { t ->
+                                        floatTensor(x, 1, latentDim.toLong()).use { xt ->
+                                            val tf = System.nanoTime()
+                                            lmFlow.run(mapOf("c" to out.conditioning, "s" to s, "t" to t, "x" to xt)).use { r ->
+                                                flowNs.addAndGet(System.nanoTime() - tf)
+                                                val v = (r.get(0) as OnnxTensor).floatBuffer
+                                                for (i in 0 until latentDim) x[i] += v.get(i) * dt
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            x
+                        }
                     }
                     if (cancel.isCancelled) return
-                    emit(x.copyOf())
-                    cur = x
+                    emit(sampled.copyOf())
+                    cur = sampled
                 } finally {
                     out.conditioning.close()
                 }

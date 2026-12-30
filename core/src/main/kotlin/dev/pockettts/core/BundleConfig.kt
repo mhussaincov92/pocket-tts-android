@@ -15,6 +15,9 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.longOrNull
 import java.io.File
 
+/** Sampling head used by a Pocket TTS ONNX bundle. */
+enum class FlowType { LSD, DRIFTING }
+
 /** How a recurrent state tensor of an exported ONNX graph is laid out and initialised. */
 data class StateEntry(
     val index: Int,
@@ -29,10 +32,7 @@ data class StateEntry(
     val elementCount: Long get() = shape.fold(1L) { a, b -> a * b }
 }
 
-/**
- * Metadata of an ONNX bundle (`bundle.json`), as produced by the pocket-tts ONNX exporter
- * (schema version 2). One bundle = one language model.
- */
+/** Metadata for both the original Pocket TTS export and graph-oriented manifests. */
 data class BundleConfig(
     val bundleName: String,
     val language: String,
@@ -51,27 +51,48 @@ data class BundleConfig(
     val predefinedVoices: List<String>,
     val flowLmState: List<StateEntry>,
     val mimiState: List<StateEntry>,
-    /** Whether sentences get a final period added (some community models were trained without punctuation). */
     val appendTerminalPunctuation: Boolean = true,
-    /** Model-specific sampling defaults; null = engine defaults. */
     val eosThreshold: Float? = null,
     val defaultTemperature: Float? = null,
     val lsdSteps: Long? = null,
+    val flowType: FlowType = FlowType.LSD,
+    val recommendedShortFramesAfterEos: Int? = null,
+    val shortPromptMaxWords: Int = 4,
 ) {
     init {
         require(lsdSteps == null || lsdSteps > 0L) {
             "Model LSD steps must be a positive integer when specified."
         }
+        require(recommendedFramesAfterEos == null || recommendedFramesAfterEos >= 0)
+        require(recommendedShortFramesAfterEos == null || recommendedShortFramesAfterEos >= 0)
+        require(shortPromptMaxWords >= 0)
     }
 
-    /** Number of positions of the transformer KV cache, which bounds voice + text + audio frames. */
+    /**
+     * A dynamic-cache export has no fixed native length. Int.MAX_VALUE acts as an upper bound
+     * for the existing cache-sizing policy; EngineManager selects the actual allocation.
+     */
     val kvCacheLength: Int
-        get() = flowLmState.firstOrNull { it.key == "cache" }?.shape?.getOrNull(2)?.toInt() ?: 1000
+        get() {
+            val declared = flowLmState.firstOrNull { it.key == "cache" }?.shape?.getOrNull(2)?.toInt()
+            return when {
+                declared != null && declared > 0 -> declared
+                declared != null && declared < 0 -> Int.MAX_VALUE
+                else -> 1000
+            }
+        }
+
+    fun framesAfterEosFor(text: String): Int? {
+        val wordCount = text.trim().split(Regex("\\s+")).count { it.isNotBlank() }
+        return if (recommendedShortFramesAfterEos != null && wordCount <= shortPromptMaxWords) {
+            recommendedShortFramesAfterEos
+        } else {
+            recommendedFramesAfterEos
+        }
+    }
 
     companion object {
         private val json = Json { ignoreUnknownKeys = true }
-
-        /** Optional sidecar written by the app with per-model tuning that `bundle.json` lacks. */
         const val OVERRIDES_FILE = "pocket_overrides.json"
 
         fun load(file: File): BundleConfig {
@@ -83,37 +104,63 @@ data class BundleConfig(
             val base = json.parseToJsonElement(text).jsonObject
             val extra = overridesJson?.let { json.parseToJsonElement(it).jsonObject } ?: JsonObject(emptyMap())
             val o = JsonObject(base + extra)
+            val dims = o.obj("dims")
+            val flow = o.obj("flow")
+            val eos = o.obj("eos")
+            val framesAfterEos = eos?.obj("frames_after_eos")
+            val graphs = o.obj("graphs")
+            val insertBos = o.bool("insert_bos_before_voice") ?: false
+            val flowType = when (flow?.str("type")?.lowercase()) {
+                null, "", "lsd" -> FlowType.LSD
+                "drifting" -> FlowType.DRIFTING
+                else -> error("Unsupported Pocket TTS flow type: ${flow?.str("type")}")
+            }
+            val legacyLmState = parseManifest(o["flow_lm_state_manifest"])
+            val legacyMimiState = parseManifest(o["mimi_state_manifest"])
+
             return BundleConfig(
-                bundleName = o.str("bundle_name") ?: o.str("language") ?: "unknown",
-                language = o.str("language") ?: o.str("bundle_name") ?: "unknown",
+                bundleName = o.str("bundle_name") ?: o.str("model") ?: o.str("language") ?: "unknown",
+                language = o.str("language") ?: o.str("model") ?: o.str("bundle_name") ?: "unknown",
                 sampleRate = o.int("sample_rate") ?: 24000,
                 frameRate = o.double("frame_rate") ?: 12.5,
-                samplesPerFrame = o.int("samples_per_frame") ?: 1920,
-                latentDim = o.int("latent_dim") ?: 32,
-                conditioningDim = o.int("conditioning_dim") ?: 1024,
+                samplesPerFrame = o.int("samples_per_frame") ?: o.int("frame_size") ?: 1920,
+                latentDim = dims?.int("latent") ?: o.int("latent_dim") ?: 32,
+                conditioningDim = dims?.int("text_embedding") ?: o.int("conditioning_dim") ?: 1024,
                 padWithSpacesForShortInputs = o.bool("pad_with_spaces_for_short_inputs") ?: false,
                 removeSemicolons = o.bool("remove_semicolons") ?: false,
-                recommendedFramesAfterEos = o.int("model_recommended_frames_after_eos"),
+                recommendedFramesAfterEos = o.int("model_recommended_frames_after_eos")
+                    ?: framesAfterEos?.int("long"),
                 maxTokenPerChunk = o.int("max_token_per_chunk") ?: 50,
-                insertBosBeforeVoice = o.bool("insert_bos_before_voice") ?: false,
-                bosBeforeVoiceFile = o.str("bos_before_voice_file"),
+                insertBosBeforeVoice = insertBos,
+                bosBeforeVoiceFile = o.str("bos_before_voice_file")
+                    ?: if (insertBos) "bos_before_voice.npy" else null,
                 tokenizerFile = o.str("tokenizer_file") ?: "tokenizer.model",
-                predefinedVoices = (o["predefined_voices"] as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull } ?: emptyList(),
-                flowLmState = parseManifest(o["flow_lm_state_manifest"]),
-                mimiState = parseManifest(o["mimi_state_manifest"]),
+                predefinedVoices = (o["predefined_voices"] as? JsonArray)
+                    ?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull } ?: emptyList(),
+                flowLmState = legacyLmState.ifEmpty {
+                    parseGraphManifest(graphs?.obj("flow_lm_main"), "flow_lm_main")
+                },
+                mimiState = legacyMimiState.ifEmpty {
+                    parseGraphManifest(graphs?.obj("mimi_decoder"), "mimi_decoder")
+                },
                 appendTerminalPunctuation = o.bool("append_terminal_punctuation") ?: true,
-                eosThreshold = o.double("eos_threshold")?.toFloat(),
-                defaultTemperature = o.double("default_temperature")?.toFloat(),
+                eosThreshold = o.double("eos_threshold")?.toFloat()
+                    ?: eos?.double("threshold")?.toFloat(),
+                defaultTemperature = o.double("default_temperature")?.toFloat()
+                    ?: o.double("temperature")?.toFloat(),
                 lsdSteps = o.long("lsd_steps"),
+                flowType = flowType,
+                recommendedShortFramesAfterEos = framesAfterEos?.int("short"),
+                shortPromptMaxWords = framesAfterEos?.int("max_short_words") ?: 4,
             )
         }
 
         private fun parseManifest(e: JsonElement?): List<StateEntry> {
             if (e == null || e is JsonNull) return emptyList()
-            return e.jsonArray.map { item ->
+            return e.jsonArray.mapIndexed { index, item ->
                 val m = item.jsonObject
                 StateEntry(
-                    index = m.int("index") ?: error("state entry without index"),
+                    index = m.int("index") ?: index,
                     inputName = m.str("input_name") ?: error("state entry without input_name"),
                     outputName = m.str("output_name") ?: error("state entry without output_name"),
                     module = m.str("module") ?: "",
@@ -125,6 +172,38 @@ data class BundleConfig(
             }.sortedBy { it.index }
         }
 
+        /** Parse named graph states while retaining -1 dynamic dimensions. */
+        private fun parseGraphManifest(graph: JsonObject?, module: String): List<StateEntry> {
+            val states = graph?.get("states") as? JsonArray ?: return emptyList()
+            return states.mapIndexed { index, item ->
+                val state = item.jsonObject
+                val name = state.str("name") ?: error("$module state without a name")
+                val output = state.str("output") ?: error("$module state without an output")
+                val suffix = name.removePrefix("state_")
+                val key = when {
+                    suffix.startsWith("cache_") -> "cache"
+                    suffix.startsWith("window_") -> "window"
+                    suffix.startsWith("convtr_") -> "convtr"
+                    suffix.startsWith("conv_") -> "conv"
+                    suffix.startsWith("upsample_") -> "upsample"
+                    else -> suffix
+                }
+                StateEntry(
+                    index = index,
+                    inputName = name,
+                    outputName = output,
+                    module = module,
+                    key = key,
+                    dtype = state.str("dtype") ?: "float32",
+                    fill = "zeros",
+                    shape = state["shape"]?.jsonArray
+                        ?.map { (it as JsonPrimitive).longOrNull ?: 0L }?.toLongArray()
+                        ?: error("$module state $name without a shape"),
+                )
+            }
+        }
+
+        private fun JsonObject.obj(k: String): JsonObject? = this[k] as? JsonObject
         private fun JsonObject.prim(k: String): JsonPrimitive? = this[k] as? JsonPrimitive
         private fun JsonObject.str(k: String) = prim(k)?.takeIf { it.isString }?.content
         private fun JsonObject.int(k: String) = prim(k)?.intOrNull
